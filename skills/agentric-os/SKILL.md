@@ -21,9 +21,9 @@ is made of the same few general parts, and you change them through the `agentric
 | Cases | Runs of workflows | `list_cases`, `get_case`, `list_approvals`, `list_questions`, `answer_question` |
 | Files of a case | Reports, scans and books of figures given to a case, read page by page; found in and quoted by page as its agents do, with what reading and finding cost | `list_case_files`, `search_case_files`, `read_case_file_page`, `give_case_file`, `read_case_file_again`, `remove_case_file` |
 | New workflows | Made from a description | `draft_workflow_from_description`, `get_workflow_launch`, `try_workflow_draft`, `set_workflow_draft_senders` |
-| Examples and exams | Cases with a known right answer, and changes tried on them before they are applied | `list_examples`, `case_examples`, `add_example`, `remove_example`, `run_exam`, `get_exam`, `stop_exam` |
+| Examples and exams | Cases with a known right answer, and changes tried on them before they are applied | `list_examples`, `case_examples`, `add_example`, `mark_reference_example`, `remove_example`, `run_exam`, `get_exam`, `stop_exam` |
 | Problems | What is wrong with the installation or works badly in it, what it costs, and what was drafted about it | `list_problems`, `get_problem` |
-| Unusual situations and Test run | Situations agents keep meeting, and how a workflow in Test run compares with people | `list_repeating_situations`, `close_situation`, `test_run` |
+| Unusual situations and Test run | Situations agents keep meeting, and how a workflow in Test run compares with people | `list_repeating_situations`, `close_situation`, `test_run`, `compare_case` |
 | Why a value is what it is | Each value of a case followed back to its sources: the answer a system gave then, the row of rules, the agent and the words it quoted, the person who changed it and why | `explain_value`, `list_weak_values`, `get_kept_answer`, `get_case_decisions` |
 | A value that is wrong | What a person says is wrong and how it should be: used in the case where it still can be, kept as the right answer, and fixed for the cases after it by the Improver | `report_correction`, `list_corrections`, `get_redo_plan`, `redo_case` |
 | Corrections that repeat | Values people keep changing before they approve, with why: a rule, an entry of the knowledge or an agent's instructions to put right | `list_repeated_changes` |
@@ -40,10 +40,14 @@ is made of the same few general parts, and you change them through the `agentric
    would take and sends none. Going Live is its own, later change.
 4. **Try a change on its examples before it is applied.** An agent or a workflow may have examples: finished cases
    with a known right answer (`list_examples`). A draft of it is tried on them, by itself when there are 5 or more,
-   or with `run_exam` (it costs money on AI, within the installation's limit for one exam, and sends nothing). Read
-   the result with `get_exam` and tell the user plainly: better, worse or the same, right in how many, what got
-   worse, what it cost. Worse does not forbid applying, but say it before asking. Cases a person changed or declined
-   are worth adding as examples (`case_examples`, `add_example`).
+   or with `run_exam` (it costs money on AI, within the installation's limit for one exam, and sends nothing). A
+   check takes every reference example (`mark_reference_example`) and the 20 latest others; say fewer with `latest`,
+   name them with `examples`, and choose `sources: live` only when the user wants the systems as they are now. Read
+   the result with `get_exam` and tell the user plainly: better, worse or the same, right in how many, how each
+   version came out (right, partly, wrong, did nothing), what got worse, what it saves in people's minutes and
+   money, and what it cost. Worse does not forbid applying, but say it before asking. Cases a person changed or declined
+   are worth adding as examples (`case_examples`, `add_example`); so is a test run case people marked different with
+   what they did instead (`compare_case` with `answer`, only on the user's word).
 5. **Apply only on the user's explicit word**, for that draft, after showing what it changes (`get_change` shows what
    was live and what it makes) and how its exam went. If the access has no right to apply, say the draft is ready and that a person applies
    it in the Control Center under Changes.

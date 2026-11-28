@@ -919,6 +919,26 @@ def exam(answer):
                                                                before.get("right"))
     else:
         lead["result"] = "right in %s of %s, on what is live now" % (after.get("right"), after.get("of"))
+    counts = lambda c: ("right %s, partly %s, wrong %s, did nothing %s, could not decide %s"
+                        % (c.get("right"), c.get("partly"), c.get("wrong"), c.get("nothing"), c.get("couldNot"))) if isinstance(c, dict) else None
+    if answer.get("afterBy"):
+        lead["cameOut"] = {"draft" if before else "live": counts(answer.get("afterBy"))}
+        if answer.get("beforeBy"):
+            lead["cameOut"]["live"] = counts(answer.get("beforeBy"))
+    def worth(w):
+        if not isinstance(w, dict):
+            return None
+        said = {"aiPerCase": w.get("aiPerCase"), "minutesOfPeopleSaved": w.get("minutesSaved"), "saved": w.get("saved")}
+        if w.get("rateMissing"):
+            said["saved"] = "not known: nobody set what an hour of this work costs (Prices and rates)"
+        return said
+    if answer.get("afterWorth"):
+        lead["worth"] = {"draft" if before else "live": worth(answer.get("afterWorth"))}
+        if answer.get("beforeWorth"):
+            lead["worth"]["live"] = worth(answer.get("beforeWorth"))
+    if answer.get("readLive"):
+        lead["readNow"] = ("%s example(s) read a connected system as it is now, not as the case found it then: a difference there may "
+                           "come from the system, not the change" % answer.get("readLive"))
     if answer.get("outdated"):
         lead["outOfDate"] = "the draft, what is live or the examples changed since; run it again to see how it does now"
     lead.update({k: v for k, v in answer.items() if k not in lead})
@@ -953,6 +973,28 @@ def add_example(a):
     return call("POST", "/api/examples", {k: a.get(k) for k in ("caseId", "of", "key", "why")})
 
 
+@tool("mark_reference_example",
+      "Make an example a reference one, which every check of a draft of its agent or workflow takes, or no longer "
+      "(`reference: false`). Needs an access that may propose changes.",
+      {"id": dict(S, description="the example's id, from list_examples"), "reference": B}, ["id", "reference"], read_only=False)
+def mark_reference_example(a):
+    return call("POST", "/api/examples/%s/reference" % quote(a["id"]), {"reference": bool(a["reference"])})
+
+
+@tool("compare_case",
+      "Say how a finished test run case compares with what people really did: `same`, `not-needed`, or `different`. "
+      "For `different`, give what was done instead as `answer` ({outcome?, actions: [{connector, operation, values}], "
+      "values?}) so the case can be kept as an example; `note` says it in words. A case handed to people that waits is "
+      "dealt with by saying so. Only on the user's word: it is their judgement of the case.",
+      {"caseId": S, "mark": {"type": "string", "enum": ["same", "different", "not-needed"]}, "note": S,
+       "answer": {"type": "object", "description": "what was done instead, for `different`"}}, ["caseId", "mark"], read_only=False)
+def compare_case(a):
+    body = {"mark": a["mark"], "note": a.get("note")}
+    if a.get("answer") is not None:
+        body["answer"] = a["answer"]
+    return call("POST", "/api/cases/%s/comparison" % quote(a["caseId"]), body)
+
+
 @tool("remove_example",
       "Take an example away: changes are no longer tried on it. The case itself stays. Only on the user's word.",
       {"id": dict(S, description="the example's id, from list_examples")}, ["id"], read_only=False, destructive=True)
@@ -961,16 +1003,26 @@ def remove_example(a):
 
 
 @tool("run_exam",
-      "Try a change on the examples before it is applied: with `changeId`, a draft of an agent or a workflow next to "
-      "what is live; with `of` and `key`, what is live alone. Nothing is sent anywhere; it costs money on AI, about "
-      "what get_exam's estimate says, and stops at the installation's limit for one exam. A draft with 5 or more "
-      "examples is tried by itself when it is saved. Needs an access that may propose changes.",
-      {"changeId": S, "of": {"type": "string", "enum": ["agent", "workflow"]}, "key": S}, read_only=False)
+      "Check a change on past cases before it is applied: with `changeId`, a draft of an agent or a workflow next to "
+      "what is live; with `of` and `key`, what is live alone. A draft is checked on every reference example and the "
+      "20 latest others, unless `latest` says how many of the latest or `examples` names them (to check one case "
+      "again; then the reference ones are not added). `sources`: `recorded` (default), what each case read back then; "
+      "`live`, the systems as they are now. `examples`, `latest` and `sources` are for a draft (`changeId`) only. "
+      "Nothing is sent anywhere; it costs money on AI, about what get_exam's estimate says, and stops at the "
+      "installation's limit for one exam. A draft with 5 or more examples is checked by itself when it is saved. "
+      "Needs an access that may propose changes.",
+      {"changeId": S, "of": {"type": "string", "enum": ["agent", "workflow"]}, "key": S,
+       "examples": {"type": "array", "items": S, "description": "only these examples, by id (list_examples)"},
+       "latest": dict(I, description="how many of the latest examples besides the reference ones, 0 to 200"),
+       "sources": {"type": "string", "enum": ["recorded", "live"]}}, read_only=False)
 def run_exam(a):
     if a.get("changeId"):
-        return exam(call("POST", "/api/changes/%s/exam" % quote(a["changeId"])))
+        body = {k: a[k] for k in ("examples", "latest", "sources") if a.get(k) is not None}
+        return exam(call("POST", "/api/changes/%s/exam" % quote(a["changeId"]), body))
     if not a.get("of") or not a.get("key"):
         raise Refused("Say which draft to try (changeId), or which agent or workflow to try as it is live (of and key).")
+    if any(a.get(k) is not None for k in ("examples", "latest", "sources")):
+        raise Refused("Choosing the cases and what they read is for checking a draft: give its changeId.")
     return exam(call("POST", "/api/exams", {"of": a["of"], "key": a["key"]}))
 
 

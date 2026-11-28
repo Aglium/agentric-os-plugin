@@ -130,6 +130,22 @@ class Exams(unittest.TestCase):
         said = server.exam({"status": "running", "stopping": True, "done": 1, "examples": 7, "after": {"right": 1, "of": 1}})
         self.assertTrue(said["exam"].startswith("stopping after the example it is on"))
 
+    def test_a_check_of_a_draft_says_how_each_side_came_out_and_what_it_is_worth(self):
+        said = server.exam({"status": "done", "done": 8, "examples": 8, "verdict": "better", "before": {"right": 0, "of": 8}, "after": {"right": 5, "of": 8},
+                            "beforeBy": {"right": 0, "partly": 3, "wrong": 2, "nothing": 3, "couldNot": 0},
+                            "afterBy": {"right": 5, "partly": 1, "wrong": 1, "nothing": 1, "couldNot": 0},
+                            "afterWorth": {"aiPerCase": 0.22, "minutesSaved": 60, "saved": None, "rateMissing": True},
+                            "beforeWorth": {"aiPerCase": 0.19, "minutesSaved": None, "saved": None, "rateMissing": False}, "readLive": 2})
+        self.assertEqual(said["cameOut"]["live"], "right 0, partly 3, wrong 2, did nothing 3, could not decide 0")
+        self.assertTrue(said["cameOut"]["draft"].startswith("right 5"))
+        self.assertIn("hour", said["worth"]["draft"]["saved"])
+        self.assertIn("2 example(s)", said["readNow"])
+
+    def test_run_exam_passes_the_cases_and_sources_chosen(self):
+        with mock.patch.object(server, "call", return_value={"status": "running", "after": {}}) as called:
+            server.run_exam({"changeId": "c1", "latest": 5, "sources": "live"})
+        self.assertEqual(called.call_args.args, ("POST", "/api/changes/c1/exam", {"latest": 5, "sources": "live"}))
+
     def test_get_exam_without_a_draft_or_an_exam_says_what_it_needs(self):
         answer = server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "get_exam", "arguments": {}}})
         text = json.dumps(answer)

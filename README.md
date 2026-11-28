@@ -96,8 +96,9 @@ On Windows the command is usually `python` or `py`.
 The agent looks at workflows, rules, texts, agents, connections, knowledge, cases and results; proposes changes as
 drafts; and, before a change to an agent or a workflow is applied, tries it on that one's examples (finished cases
 with a known right answer) and says whether it got better or worse and what the trying cost. Trying sends nothing
-anywhere and stops at the installation's limit for one exam. An access that may propose changes may also keep
-examples and run exams.
+anywhere and stops at the installation's limit for one exam. A check takes the reference examples and the latest
+ones, or the cases named, and reads what each case read back then or, if asked, the systems as they are now. An
+access that may propose changes may also keep examples, mark reference ones and run exams.
 
 It also sees what is wrong with the installation or works badly in it, and what each problem costs: steps that keep
 failing, connections gone silent, agents people often correct, workflows that hand many cases to people, unusual
