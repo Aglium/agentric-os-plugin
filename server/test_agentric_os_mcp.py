@@ -165,6 +165,60 @@ class ConnectionPrograms(unittest.TestCase):
             self.assertNotIn("program", server.apply_change({"id": "c2"}))
 
 
+class SolutionProposed(unittest.TestCase):
+    """A solution proposed again gets drafts only for what it changes, and a workflow the installation has keeps its run."""
+
+    def test_what_the_installation_has_exactly_so_gets_no_draft(self):
+        with tempfile.TemporaryDirectory() as folder:
+            os.makedirs(os.path.join(folder, "texts"))
+            os.makedirs(os.path.join(folder, "workflows"))
+            with open(os.path.join(folder, "texts", "hello.txt"), "w") as f:
+                f.write("Hello\n")
+            with open(os.path.join(folder, "workflows", "w.bpmn20.xml"), "w") as f:
+                f.write("<definitions/>")
+            solution = {"solution": "s", "texts": [{"key": "hello", "name": "Hello", "file": "texts/hello.txt"},
+                                                   {"key": "bye", "name": "Bye", "file": "texts/hello.txt"}],
+                        "caseTypes": [{"key": "here", "processKey": "w", "process": "workflows/w.bpmn20.xml"},
+                                      {"key": "new", "processKey": "w", "process": "workflows/w.bpmn20.xml"}]}
+            posted = []
+
+            def call(method, path, body=None, query=None):
+                if path == "/api/case-types":
+                    return [{"key": "here", "tenantId": None}]
+                if method == "POST" and path == "/api/changes":
+                    posted.append(body)
+                    if body["target"] in ("hello", "here"):
+                        raise server.Refused("already exactly as this draft says", 409, {"unchanged": True})
+                    return {"id": "d-" + body["target"]}
+                return []
+
+            check = mock.patch.object(server.build_solution, "check", return_value=mock.Mock(problems=[]))
+            with check, mock.patch.object(server, "call", side_effect=call), mock.patch.object(server, "schema_said", side_effect=lambda x: x):
+                said = server.propose_solution({"folder": folder, "solution": solution, "note": "why"})
+            self.assertEqual(["the text hello", "the workflow here"], said["unchanged"])
+            self.assertEqual(["the text bye", "the workflow new, in Test run"], said["applyInThisOrder"])
+            workflows = {b["target"]: b["payload"] for b in posted if b["kind"] == "workflow"}
+            self.assertNotIn("shadow", workflows["here"])
+            self.assertTrue(workflows["new"]["shadow"])
+
+    def test_a_conflict_that_is_not_about_sameness_is_still_said(self):
+        with tempfile.TemporaryDirectory() as folder:
+            os.makedirs(os.path.join(folder, "texts"))
+            with open(os.path.join(folder, "texts", "hello.txt"), "w") as f:
+                f.write("Hello\n")
+            solution = {"solution": "s", "texts": [{"key": "hello", "file": "texts/hello.txt"}]}
+
+            def call(method, path, body=None, query=None):
+                if method == "POST":
+                    raise server.Refused("Refused because things changed meanwhile", 409, {"message": "other"})
+                return []
+
+            check = mock.patch.object(server.build_solution, "check", return_value=mock.Mock(problems=[]))
+            with check, mock.patch.object(server, "call", side_effect=call), mock.patch.object(server, "schema_said", side_effect=lambda x: x):
+                with self.assertRaises(server.Refused):
+                    server.propose_solution({"folder": folder, "solution": solution, "note": "why"})
+
+
 class Problems(unittest.TestCase):
     """A draft names the problem it is about, and the problems, situations and Test run can be read."""
 

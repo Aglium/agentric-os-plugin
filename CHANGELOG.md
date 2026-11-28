@@ -5,6 +5,8 @@ does adds a line under Unreleased in the same commit (see AGENTS.md).
 
 ## Unreleased
 
+- `propose_solution` writes a draft only of what the installation does not have exactly so already, and lists the rest under `unchanged`; proposing the same solution again leaves nothing new under Changes. A workflow the installation has keeps Test run or Live as it is, where before every workflow was proposed in Test run, so a live one looked changed and its draft would have switched it back; a new one still starts in Test run. A tenant's own version is proposed for that tenant. **Needs:** a core that answers a draft changing nothing with `409` and `unchanged: true` (`agentric-os`).
+
 ## 0.2.0 — 2026-11-27
 
 - `apply_change` of a connection's change says what became of its program (`program`): the core now starts a program that was running again on the new files by itself, so nothing is left for a person in the Control Center unless the program was stopped, never started, or did not come up, which the answer says in words. Follows the core (`agentric-os`).

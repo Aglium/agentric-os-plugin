@@ -132,7 +132,9 @@ installation is reached (then the installation checks again when a draft is prop
   true`) answering `verdict` (AUTO, NEEDS_APPROVAL or DENY) with a row for every command the workflow can send.
 - **A solution**: its folder holds solution.yaml, workflows/, rules/ (DMN), texts/. Write the workflows with
   `write_workflow`, its rules with `write_rules`, then `check_solution` and `write_solution`, and `propose_solution` to send
-  it all as drafts, in the order they are to be applied. New workflows start in Test run (`shadow: true`).
+  it all as drafts, in the order they are to be applied. New workflows start in Test run (`shadow: true`); one the
+  installation has keeps Test run or Live as it is. What the installation has exactly so already gets no draft and is
+  listed under `unchanged`: tell the person only what really changes.
 
 Fix every problem a check gives; do not work around one. A problem names where it is and what to do.
 

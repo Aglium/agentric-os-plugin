@@ -38,6 +38,11 @@ TIMEOUT = float(os.environ.get("AGENTRIC_OS_TIMEOUT", "60"))
 class Refused(Exception):
     """An answer the agent should read as what went wrong, not as a crash."""
 
+    def __init__(self, message, status=None, answer=None):
+        super().__init__(message)
+        self.status = status
+        self.answer = answer if isinstance(answer, dict) else {}
+
 
 # --- the installation's HTTP API -------------------------------------------------------------------------------
 
@@ -145,7 +150,12 @@ def send(method, path, data, content_type, query=None):
             except ValueError:
                 return {"text": text}
     except urllib.error.HTTPError as error:
-        raise Refused(explain(error.code, error.read().decode("utf-8", "replace"), method, path))
+        text = error.read().decode("utf-8", "replace")
+        try:
+            answer = json.loads(text)
+        except ValueError:
+            answer = None
+        raise Refused(explain(error.code, text, method, path), error.code, answer)
     except urllib.error.URLError as error:
         raise Refused("The installation at %s cannot be reached (%s). Check the address and the network."
                       % (base, error.reason))
@@ -180,6 +190,8 @@ def explain(status, text, method, path):
     if status == 405:
         return "There is nothing to %s at %s." % ("read" if method == "GET" else "do", path)
     if status == 409:
+        if "already exactly as this draft says" in detail:
+            return detail
         return "Refused because things changed meanwhile: %s" % detail
     if status == 422:
         return "Not accepted, what is wrong: %s" % detail
@@ -1347,9 +1359,10 @@ def write_solution(a):
 
 @tool("propose_solution",
       "Propose a whole solution from its folder to the installation, as drafts a person applies under Changes: its "
-      "connections, tables of rules, texts, agents and workflows (in Test run), in the order they are to be applied, "
-      "once check_solution and check_connection find nothing that stops it. Calculations are proposed with "
-      "propose_change (kind calculation).",
+      "connections, tables of rules, texts, agents and workflows (a new workflow in Test run, one the installation has "
+      "stays in Test run or Live as it is), in the order they are to be applied, once check_solution and "
+      "check_connection find nothing that stops it. A part the installation has exactly so already gets no draft and "
+      "is listed under unchanged. Calculations are proposed with propose_change (kind calculation).",
       {"folder": SOLUTION_ARGS["folder"], "solution": SOLUTION_ARGS["solution"],
        "connections": {"type": "array", "items": {"type": "object"},
                        "description": "the solution's new or changed connections: [{description, routes}]"},
@@ -1377,10 +1390,26 @@ def propose_solution(a):
         return {"connector": connector, "operation": operation}
 
     drafts = []
+    unchanged = []
 
     def propose(kind, target, payload, what):
-        answer = change(call("POST", "/api/changes", {"kind": kind, "target": target, "payload": payload, "note": a["note"]}))
+        body = {"kind": kind, "target": target, "payload": payload, "note": a["note"]}
+        if payload.get("tenantId"):
+            body["tenantId"] = payload["tenantId"]
+        try:
+            answer = change(call("POST", "/api/changes", body))
+        except Refused as refused:
+            # the installation has it exactly so already: no draft, nothing for a person to apply
+            if refused.status == 409 and refused.answer.get("unchanged"):
+                unchanged.append(what)
+                return
+            raise
         drafts.append({"what": what, "draft": answer.get("id"), "problems": answer.get("problems") or []})
+
+    try:
+        workflows_here = {(w.get("key"), w.get("tenantId")) for w in call("GET", "/api/case-types")}
+    except Refused:
+        workflows_here = set()
 
     for c in connections:
         written = build_connection.files(c["description"], c.get("routes"))
@@ -1403,17 +1432,24 @@ def propose_solution(a):
         propose("agent", agent["key"], payload, "the agent %s" % agent["key"])
     for case_type in solution.get("caseTypes") or []:
         payload = {"name": case_type.get("name") or case_type["key"], "processKey": case_type["processKey"],
-                   "bpmnXml": read(case_type["process"]), "shadow": True, "startOn": case_type.get("startOn") or []}
+                   "bpmnXml": read(case_type["process"]), "startOn": case_type.get("startOn") or []}
+        # a new workflow starts in Test run; one the installation has stays in Test run or Live as it is
+        here = (case_type["key"], case_type.get("tenantId")) in workflows_here
+        if not here:
+            payload["shadow"] = True
         for said, key in (("startWhen", "startWhen"), ("policy", "policyDecisionKey"), ("tags", "tags"), ("schedule", "schedule"),
                           ("takesFrom", "takesFrom"), ("whoDecides", "whoDecides"), ("enabled", "enabled")):
             if case_type.get(said) is not None:
                 payload[key] = case_type[said]
         if case_type.get("tenantId"):
             payload["tenantId"] = case_type["tenantId"]
-        propose("workflow", case_type["key"], payload, "the workflow %s, in Test run" % case_type["key"])
+        propose("workflow", case_type["key"], payload, "the workflow %s" % case_type["key"] + ("" if here else ", in Test run"))
     return schema_said({"drafts": drafts, "applyInThisOrder": [d["what"] for d in drafts],
-                        "said": "The drafts are under Changes. Problems a draft names that another draft of this "
-                                "solution settles go away once that one is applied first, in this order.",
+                        "unchanged": unchanged,
+                        "said": ("The drafts are under Changes. Problems a draft names that another draft of this "
+                                 "solution settles go away once that one is applied first, in this order." if drafts else
+                                 "Nothing was proposed: the installation has all of it exactly so already.")
+                                + (" Left out, as the installation has them exactly so already: %s." % ", ".join(unchanged) if drafts and unchanged else ""),
                         "notProposed": ["the calculation %s: propose_change kind calculation" % c["key"] for c in solution.get("calculations") or []]})
 
 
