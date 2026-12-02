@@ -51,6 +51,15 @@
       },
       "description": "What each setting is called where an administrator enters it, by its key."
     },
+    "models": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "pictures": {"$ref": "#/$defs/modelSettings", "description": "A model that reads pictures: scans, photos, pages of figures"},
+        "meaning": {"$ref": "#/$defs/modelSettings", "description": "A model that turns a text into its meaning, to find by what it means (embeddings)"}
+      },
+      "description": "The AI models the connection needs, by the job they do, and which of its settings say each one's address, name and key. The installation chooses one model for each job on its Models screen and fills these settings with it, so that nothing is entered twice and what the model costs is counted like an agent's call; a connection given an address of its own keeps its own. The settings named here are listed in configuration or optionalConfiguration as any other."
+    },
     "check": {
       "type": "object",
       "required": ["operation"],
@@ -92,6 +101,16 @@
     }
   },
   "$defs": {
+    "modelSettings": {
+      "type": "object",
+      "required": ["url", "model"],
+      "additionalProperties": false,
+      "properties": {
+        "url": {"$ref": "#/$defs/settingKey", "description": "The setting given the model's OpenAI-compatible address, ending in /v1"},
+        "model": {"$ref": "#/$defs/settingKey", "description": "The setting given the model's name"},
+        "key": {"$ref": "#/$defs/settingKey", "description": "The setting given its access key"}
+      }
+    },
     "settingKey": {
       "type": "string",
       "pattern": "^[a-z0-9][a-z0-9.-]*$",

@@ -5,6 +5,8 @@ does adds a line under Unreleased in the same commit (see AGENTS.md).
 
 ## Unreleased
 
+- The schema copy says that a connection may name the AI models it needs by job (`models:` with `pictures` and `meaning`): a connection built with the plugin that reads pictures or finds by meaning declares it instead of asking for a model's address and key. **Needs:** a core that fills those settings (`agentric-os`).
+
 ## 0.2.1 — 2026-11-29
 
 - A draft is checked on past cases as the user chooses: `run_exam` takes `latest` (how many of the latest examples besides the reference ones), `examples` (only these, to check one case again) and `sources` (`recorded` or `live`). `get_exam` leads with how each version came out (right, partly, wrong, did nothing, could not decide), what each is worth (AI per case, people's minutes saved and their money, or that no hourly rate is set) and how many cases read a system as it is now. New `mark_reference_example` makes an example one every check takes, and `compare_case` says how a test run case compares with what people did, with what was done instead for `different`, so the case can be an example. **Needs:** a core that takes these (`agentric-os`).
