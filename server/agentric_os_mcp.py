@@ -245,11 +245,27 @@ def list_workflows(a):
 
 
 @tool("get_workflow",
-      "One workflow with its process (BPMN XML) and its published versions. Read this before proposing a change to it.",
+      "One workflow with its process (BPMN XML) and its published versions, and `older`: the open cases still on "
+      "earlier versions, by version and step (`stepGone`: the current version has no such step). Read this before "
+      "proposing a change to it.",
       {"key": S, "tenantId": S, "version": dict(I, description="an earlier published version")}, ["key"])
 def get_workflow(a):
     return call("GET", "/api/case-types/%s/definition" % quote(a["key"]),
                 query={"tenantId": a.get("tenantId"), "version": a.get("version")})
+
+
+@tool("restart_older_cases",
+      "Starts the open cases a workflow still runs on earlier versions again on its current version, each from the "
+      "latest step it reached that the current version has; what it did in other systems is not done twice. A case "
+      "somebody took over, one with an action waiting for approval, and one whose redo cannot be done so are left as "
+      "they are, each with why. `expect` is how many cases get_workflow's `older.cases` said (nothing is done when it "
+      "differs); at most 50 are tried in one call, `remaining` says how many are still on earlier versions. Only on "
+      "the user's word, with their reason.",
+      {"key": S, "expect": I, "reason": S, "version": dict(I, description="only the cases of this earlier version")},
+      ["key", "expect", "reason"], read_only=False, destructive=True)
+def restart_older_cases(a):
+    return call("POST", "/api/case-types/%s/older-cases/restart" % quote(a["key"]),
+                {"expect": a["expect"], "reason": a["reason"], "version": a.get("version")})
 
 
 @tool("list_blocks",
@@ -575,34 +591,76 @@ def list_corrections(a):
 
 
 @tool("get_redo_plan",
-      "What doing a case that has ended again from one of its steps would do, with the values people corrected: the "
-      "steps it went through, and for each action done after the step in another system what redoing does with it as "
-      "its connection says (`does`: again; cancel-first, with the action that cancels it in `undo`; ask, sent again "
-      "only when the user says so; stops, the redo cannot be done from there). `can` and `says` say whether and why "
-      "not; `from` absent: right after the step that worked out the latest corrected value. `aiThen` is what those "
-      "steps spent on AI the first time.",
-      {"caseId": S, "from": dict(S, description="the step to do it again from, as `steps` names it")},
+      "What doing a case again from one of its steps would do, with the values people corrected, on the version of its "
+      "workflow chosen: the steps it went through that that version has (`left`: those it does not), and for each action "
+      "done after the step in another system what redoing does with it as its connection says (`does`: again; "
+      "cancel-first, with the action that cancels it in `undo`; ask, sent again only when the user says so; stops, the "
+      "redo cannot be done from there). `can` and `says` say whether and why not; `from` absent: right after the step "
+      "that worked out the latest corrected value, or for a case that had not ended the latest step it reached. A case "
+      "that has not ended is offered when it stopped, or with `anyway`: where it is is stopped first (`stopsFirst`). "
+      "`ranOn`, `on` and `latest` are versions of the workflow. `aiThen` is what those steps spent on AI the first time.",
+      {"caseId": S, "from": dict(S, description="the step to do it again from, as `steps` names it"),
+       "version": dict(I, description="the version of the workflow to start it on; absent: an ended case on the one it ran on, "
+                                      "one that had not ended on the latest"),
+       "anyway": dict(B, description="also a case still going that has not stopped")},
       ["caseId"])
 def get_redo_plan(a):
     path = "/api/cases/%s/redo" % quote(a["caseId"])
-    return call("GET", path, query={"from": a["from"]} if a.get("from") else None)
+    query = {"from": a.get("from"), "version": a.get("version"), "anyway": "true" if a.get("anyway") else None}
+    return call("GET", path, query={k: v for k, v in query.items() if v is not None} or None)
 
 
 @tool("redo_case",
-      "Do a case that has ended again from a step, as get_redo_plan says: what is to be cancelled first is cancelled "
-      "in the other system, then the case runs again from the step with the values people corrected. What was sent "
-      "goes out again only for the actions in `sendAgain` (their `command` from the plan). It acts in other systems "
-      "for real: tell the user first what is cancelled and what is sent again, and do it only on their explicit word. "
+      "Do a case again from a step, as get_redo_plan says: a case that had not ended is stopped where it is first; what "
+      "is to be cancelled is cancelled in the other system, then the case runs again from the step, on the version "
+      "chosen, with the values people corrected. What was sent goes out again only for the actions in `sendAgain` "
+      "(their `command` from the plan). It acts in other systems for real: tell the user first what is cancelled and "
+      "what is sent again, and do it only on their explicit word. `reason` is required for a case that had not ended. "
       "Needs the right to work with cases.",
       {"caseId": S, "from": dict(S, description="the step to do it again from"),
        "sendAgain": {"type": "array", "items": S, "description": "actions sent before that are to go out again; absent: none"},
-       "reason": dict(S, description="why, one line of up to 300 characters")},
+       "reason": dict(S, description="why, one line of up to 300 characters"),
+       "version": dict(I, description="the version of the workflow to start it on, as for get_redo_plan"),
+       "anyway": dict(B, description="also a case still going that has not stopped")},
       ["caseId", "from"], read_only=False, destructive=True)
 def redo_case(a):
     body = {"from": a["from"], "sendAgain": list(a.get("sendAgain") or [])}
-    if a.get("reason"):
-        body["reason"] = a["reason"]
+    for key in ("reason", "version"):
+        if a.get(key) is not None:
+            body[key] = a[key]
+    if a.get("anyway"):
+        body["anyway"] = True
     return call("POST", "/api/cases/%s/redo" % quote(a["caseId"]), body)
+
+
+@tool("close_case",
+      "Close a case without going on: one that stopped (a step failed, or it waits at a step nobody is asked to do), "
+      "or, with `anyway`, any open case the automation still runs that the user says is not to go on. Nothing more of "
+      "it runs and nothing is sent anywhere; it ends as cancelled, with the reason in its history. It cannot be undone. "
+      "Only on the user's explicit word. Needs the right to work with cases.",
+      {"caseId": S, "reason": dict(S, description="why it is closed, in the user's words; required with `anyway`"),
+       "anyway": dict(B, description="also a case the automation still runs")},
+      ["caseId"], read_only=False, destructive=True)
+def close_case(a):
+    body = {"reason": a.get("reason")}
+    if a.get("anyway"):
+        body["anyway"] = True
+    return call("POST", "/api/cases/%s/close-without-retry" % quote(a["caseId"]), body)
+
+
+@tool("take_over_case",
+      "Take over a case to finish it by hand: one that stopped, or, with `anyway`, any open case the automation still "
+      "runs. The case becomes the caller's and the automation does nothing more in it; once they say it is dealt with "
+      "on its page, its workflow ends and the case closes with them. Only on the user's explicit word. Needs the right "
+      "to work with cases.",
+      {"caseId": S, "reason": dict(S, description="why, in the user's words; required with `anyway`"),
+       "anyway": dict(B, description="also a case the automation still runs")},
+      ["caseId"], read_only=False)
+def take_over_case(a):
+    body = {"reason": a.get("reason")}
+    if a.get("anyway"):
+        body["anyway"] = True
+    return call("POST", "/api/cases/%s/take-over" % quote(a["caseId"]), body)
 
 
 @tool("list_approvals", "Actions in connected systems waiting for a person's decision, each with the reason given.")
@@ -670,8 +728,9 @@ def read_case_file_page(a):
     return call("GET", "/api/cases/%s/files/%s/pages/%s" % (quote(a["caseId"]), quote(a["file"]), quote(a["page"])))
 
 
-@tool("retry_case", "Send a stuck case on its way again: its failed step is tried once more. Needs the right to work "
-      "with cases.", {"id": S}, ["id"], read_only=False)
+@tool("retry_case", "Send a stuck case on its way again: its failed step is tried once more. A case that waits at a "
+      "step nobody is asked to do (`stopped.deadEnd` in get_case) cannot be retried: start it again from a step "
+      "(redo_case), take it over or close it. Needs the right to work with cases.", {"id": S}, ["id"], read_only=False)
 def retry_case(a):
     return call("POST", "/api/cases/%s/retry" % quote(a["id"]))
 
@@ -858,7 +917,26 @@ def apply_change(a):
             applied["program"] = program_after_change(call("GET", "/api/connectors/%s/program" % quote(applied["target"])))
         except Refused as refused:
             applied["program"] = "What became of the connection's program could not be read: %s" % refused
+    if isinstance(applied, dict) and applied.get("kind") == "workflow" and applied.get("status") == "APPLIED":
+        try:
+            older = (call("GET", "/api/case-types/%s/definition" % quote(applied["target"])) or {}).get("older")
+            if older and older.get("cases"):
+                applied["olderCases"] = dict(older, said=older_said(older))
+        except Refused:
+            pass
     return applied
+
+
+def older_said(older):
+    """What the open cases left on earlier versions of a workflow mean for a person, in words."""
+    n = older["cases"]
+    gone = sum(w["cases"] for w in older.get("waiting", []) if w.get("stepGone"))
+    said = "%d open case%s still run%s on earlier versions of the workflow and finish%s as %s started; new cases " \
+           "start on version %d." % (n, "" if n == 1 else "s", "s" if n == 1 else "", "es" if n == 1 else "",
+                                     "it" if n == 1 else "they", older["latest"])
+    if gone:
+        said += " %d wait%s at a step the current version no longer has and may never go on." % (gone, "s" if gone == 1 else "")
+    return said + " restart_older_cases starts them again on the current version, with a reason."
 
 
 def program_after_change(p):

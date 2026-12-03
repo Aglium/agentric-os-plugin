@@ -19,7 +19,7 @@
       "terminateEventDefinition", "conditionExpression", "error", "documentation"],
     "serviceTask": "Only a block: flowable:delegateExpression set to a block's expression (blocks.json), with the block's fields as flowable:field. No flowable:class, no other delegate expression, no flowable:type.",
     "receiveTask": "Only with the waitForEvent block, as an execution listener on start and on end",
-    "userTask": "Only an approval: flowable:category=\"approval\"; other user tasks are never shown to anybody (warned). No task listeners.",
+    "userTask": "Only an approval: flowable:category=\"approval\", reached only from the APPROVAL_REQUIRED boundary event of a step whose action waits for approval (directly or through gateways); reached any other way it is refused, as nobody would ever be asked. Other user tasks are never shown to anybody (warned). No task listeners.",
     "scriptTask": "Only an expression: scriptFormat=\"juel\", such as setting a variable",
     "refused": ["callActivity", "sendTask", "task listeners", "execution listeners other than waitForEvent", "scripts other than juel", "service tasks that are not a block", "a block without its required fields", "an agent that does not exist"],
     "warned": ["an operation no connection offers", "a step that calls a connection or an agent without flowable:async=\"true\"", "a user task operators will never be shown"]

@@ -18,7 +18,7 @@ is made of the same few general parts, and you change them through the `agentric
 | Connections | Connected systems with their events and operations | `list_connections` |
 | Knowledge | Places where the business keeps what it knows | `list_knowledge`, `search_knowledge` |
 | Prices and rates | Model prices and what an hour of each role costs | `get_prices` |
-| Cases | Runs of workflows | `list_cases`, `get_case`, `list_approvals`, `list_questions`, `answer_question` |
+| Cases | Runs of workflows, and the ways out of one that stopped or will not go on | `list_cases`, `get_case`, `list_approvals`, `list_questions`, `answer_question`, `retry_case`, `take_over_case`, `close_case` |
 | Files of a case | Reports, scans and books of figures given to a case, read page by page; found in and quoted by page as its agents do, with what reading and finding cost | `list_case_files`, `search_case_files`, `read_case_file_page`, `give_case_file`, `read_case_file_again`, `remove_case_file` |
 | New workflows | Made from a description | `draft_workflow_from_description`, `get_workflow_launch`, `try_workflow_draft`, `set_workflow_draft_senders` |
 | Examples and exams | Cases with a known right answer, and changes tried on them before they are applied | `list_examples`, `case_examples`, `add_example`, `mark_reference_example`, `remove_example`, `run_exam`, `get_exam`, `stop_exam` |
@@ -80,6 +80,13 @@ is made of the same few general parts, and you change them through the `agentric
    first and tell the user what it does with each action done after the step (set again; cancel first, then do
    again; a message sent again only if they say so; or that it cannot be done and why), and what it costs. Then
    `redo_case` only on their explicit word, with the messages they want sent again.
+   A case that stopped can be started again the same way, on the workflow's latest version (`version`); so can one
+   still going that the user says will not get on (`anyway`, with their reason). Where it is is stopped first. A case
+   that waits at a step nobody is asked to do (`stopped.deadEnd` in `get_case`) cannot be retried: offer to start it
+   again from a step, to take it over (`take_over_case`) or to close it (`close_case`). Each only on the user's word.
+   After a workflow's change is applied, `olderCases` in the answer (and `older` in `get_workflow`) says how many
+   open cases still run on earlier versions and which wait at a step the new version no longer has: tell the user,
+   and offer `restart_older_cases` to start them again on the current version, only on their word and with their reason.
 8. **Improve what works badly.** `list_problems` says what costs money now: steps that keep failing, but also agents
    people often correct and workflows that hand many cases to people, priced by the month. For one of them: read its
    `changes` first (somebody may be on it), open its cases (the `actions` say where; `list_cases`, `get_case`) and find
