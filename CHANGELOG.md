@@ -5,6 +5,8 @@ does adds a line under Unreleased in the same commit (see AGENTS.md).
 
 ## Unreleased
 
+## 0.2.2 — 2026-12-03
+
 - New tools `close_case` and `take_over_case` for a case that stopped, or one still going that the user says is not to go on (`anyway`, with a reason). `get_redo_plan` and `redo_case` take `version` and `anyway`: a case that had not ended is started again from a step on the version chosen, where it is stopped first. The skill says what to offer for a case that waits at a step nobody is asked to do. Applying a change of a workflow says in `olderCases` how many open cases are left on earlier versions, and the new tool `restart_older_cases` starts them again on the current version; a person's taking over a case now pauses its automation. **Needs:** a core with them (`agentric-os`).
 - The schema copy says that a connection may name the AI models it needs by job (`models:` with `pictures` and `meaning`): a connection built with the plugin that reads pictures or finds by meaning declares it instead of asking for a model's address and key. **Needs:** a core that fills those settings (`agentric-os`).
 
