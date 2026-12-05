@@ -243,7 +243,9 @@ class WorkflowProposed(unittest.TestCase):
 
         def call(method, path, body=None, query=None):
             if path == "/api/case-types":
-                return [{"key": k} for k in here]
+                if isinstance(here, Exception):
+                    raise here
+                return [k if isinstance(k, dict) else {"key": k} for k in here]
             if method == "POST" and path == "/api/changes":
                 posted.append(body)
                 return {"id": "d1"}
@@ -271,6 +273,14 @@ class WorkflowProposed(unittest.TestCase):
         payload = self.propose("w", [])
         self.assertTrue(payload["shadow"])
         self.assertEqual([], payload["startOn"])
+
+    def test_a_workflow_only_a_tenant_has_is_new_for_everybody(self):
+        self.assertTrue(self.propose("w", [{"key": "w", "tenantId": "t1"}])["shadow"])
+
+    def test_nothing_is_proposed_when_the_workflows_cannot_be_read(self):
+        with self.assertRaises(server.Refused) as said:
+            self.propose("w", server.Refused("The installation did not answer"))
+        self.assertIn("Nothing was proposed", str(said.exception))
 
 
 class Problems(unittest.TestCase):
@@ -455,6 +465,112 @@ class CaseFiles(unittest.TestCase):
             self.run_tool("give_case_file", {"caseId": "c1", "path": "/nowhere/report.pdf"})
         self.assertIn("There is no file at /nowhere/report.pdf", str(refused.exception))
         self.assertEqual(self.sent, [])
+
+
+class Address(unittest.TestCase):
+    """The address and the token are two settings; a refusal about either never shows the token back."""
+
+    setUp, keep, refusal = Settings.setUp, Settings.keep, Settings.refusal
+
+    TOKEN = "aos_AbCdEf0123456789secret"
+
+    def refused_with(self, url, token=TOKEN):
+        os.environ["AGENTRIC_OS_URL"] = url
+        os.environ["AGENTRIC_OS_TOKEN"] = token
+        said = self.refusal()
+        self.assertNotIn(token, said)
+        self.assertNotIn("0123456789secret", said)
+        return said
+
+    def test_a_token_glued_to_the_address_is_refused_without_showing_it(self):
+        for url in ("https://ops.example.com" + self.TOKEN, "https://ops.example.com " + self.TOKEN,
+                    "https://ops.example.com/" + self.TOKEN, "https://ops.example.com\n" + self.TOKEN,
+                    "https://ops.example.com?token=" + self.TOKEN):
+            self.assertIn("two separate settings", self.refused_with(url))
+
+    def test_an_address_glued_to_a_token_it_does_not_know_is_refused_without_showing_it(self):
+        said = self.refused_with("https://ops.example.comaos_ZZZZZZZZ0123456789", token="aos_other123456")
+        self.assertNotIn("ZZZZZZZZ", said)
+
+    def test_an_address_that_is_not_a_plain_web_address_is_refused(self):
+        for url in ("ops.example.com", "ftp://ops.example.com", "https://", "https://user:pw@ops.example.com",
+                    "https://ops.example.com/#x", "https://ops_example.com", "https://ops.example.com:port",
+                    "http://ops.example.com", "http://10.0.0.5:4580", "http://[fd00::1]"):
+            self.assertIn("The installation's address is not usable", self.refused_with(url), url)
+
+    def test_a_plain_address_is_taken(self):
+        os.environ["AGENTRIC_OS_TOKEN"] = self.TOKEN
+        for url, expected in (("https://ops.example.com/", "https://ops.example.com"),
+                              ("https://ops.example.com:8443/base", "https://ops.example.com:8443/base"),
+                              ("http://127.0.0.1:4580", "http://127.0.0.1:4580"),
+                              ("http://localhost:4480", "http://localhost:4480"),
+                              ("https://[fd00::1]:8443", "https://[fd00::1]:8443"), ("http://127.0.0.2:4580", "http://127.0.0.2:4580"),
+                              ("http://[::1]:4480", "http://[::1]:4480"), ("https://ops.example.com/aos_api", "https://ops.example.com/aos_api")):
+            os.environ["AGENTRIC_OS_URL"] = url
+            self.assertEqual(server.where_and_token(), (expected, self.TOKEN))
+
+    def test_an_address_glued_into_the_token_is_refused_without_showing_it(self):
+        said = self.refused_with("https://ops.example.com", token=self.TOKEN + " https://ops.example.com")
+        self.assertIn("The access token is not usable", said)
+
+    def test_no_error_a_call_can_end_in_shows_the_token(self):
+        os.environ["AGENTRIC_OS_URL"] = "https://ops.example.com"
+        os.environ["AGENTRIC_OS_TOKEN"] = self.TOKEN
+        for error in (ValueError("unknown url type: https://x" + self.TOKEN), RuntimeError("Bearer " + self.TOKEN)):
+            with mock.patch.object(server, "send", side_effect=error):
+                out = run_server([{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                   "params": {"name": "overview", "arguments": {}}}])
+            self.assertNotIn("0123456789secret", out)
+            self.assertIn("[the access token]", out)
+        with mock.patch.object(server, "send", side_effect=server.Refused("at " + self.TOKEN)):
+            answer = server.handle({"method": "tools/call", "params": {"name": "overview", "arguments": {}}})
+        self.assertNotIn("0123456789secret", json.dumps(answer))
+
+    def test_a_settings_file_saved_with_a_byte_order_mark_is_read(self):
+        self.keep("\ufeff" + json.dumps({"url": "https://file.example.com", "token": "aos_from_file"}))
+        self.assertEqual(server.where_and_token(), ("https://file.example.com", "aos_from_file"))
+
+
+def run_server(messages):
+    """Runs the server's loop on bytes, as a client's pipe gives them, and answers the bytes it wrote as text."""
+    import io
+    given = io.BytesIO("".join(json.dumps(m, ensure_ascii=False) + "\n" for m in messages).encode("utf-8"))
+    taken = io.BytesIO()
+    taken.close = lambda: None  # the loop's wrapper closes what it wraps when it goes
+    server.main(given, taken)
+    return taken.getvalue().decode("utf-8")
+
+
+class Encoding(unittest.TestCase):
+    """Messages are UTF-8 whatever the computer's code page; on Windows it is cp1252 or cp1251, not UTF-8."""
+
+    # "с" is the bytes d1 81, and 0x81 is no character of cp1252: read with the code page, the line breaks
+    MESSAGES = [{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                 "params": {"name": "сервис-ü-€", "arguments": {}}},
+                {"jsonrpc": "2.0", "id": 2, "method": "ping"}]
+    # sent as \u escapes the line is plain ASCII, but the answer holds Cyrillic, which cp1252 cannot write
+    ESCAPED = json.dumps({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                          "params": {"name": "сервис", "arguments": {}}}) + "\n"
+
+    def test_text_beyond_ascii_comes_in_and_goes_out_as_utf8(self):
+        out = run_server(self.MESSAGES)
+        lines = [json.loads(line) for line in out.splitlines()]
+        self.assertIn("сервис-ü-€", lines[0]["error"]["message"])
+        self.assertEqual(lines[1], {"jsonrpc": "2.0", "id": 2, "result": {}})
+        self.assertNotIn("\r", out)
+
+    def test_the_server_runs_under_a_windows_code_page(self):
+        import subprocess
+        environment = {k: v for k, v in os.environ.items() if k not in ("PYTHONUTF8",)}
+        environment.update(PYTHONIOENCODING="cp1252", PYTHONUTF8="0")
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agentric_os_mcp.py")
+        for given, said in (("".join(json.dumps(m, ensure_ascii=False) + "\n" for m in self.MESSAGES), "сервис-ü-€"),
+                            (self.ESCAPED, "сервис")):
+            done = subprocess.run([sys.executable, script], input=given.encode("utf-8"), capture_output=True,
+                                  env=environment, timeout=60)
+            self.assertEqual(done.returncode, 0, done.stderr.decode("utf-8", "replace"))
+            lines = [json.loads(line) for line in done.stdout.decode("utf-8").splitlines()]
+            self.assertIn(said, lines[0]["error"]["message"])
 
 
 class Versions(unittest.TestCase):

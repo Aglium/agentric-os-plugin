@@ -25,7 +25,8 @@ exported in a terminal: it is pasted once where it is asked for, and kept where 
 
 2. Open Claude Code and type `/plugin configure agentric-os@agentric-os`.
 3. When it asks, paste the **Installation address** (for example `https://ops.example.com`) and the
-   **Access token**.
+   **Access token**. The address is the installation's own, alone: it starts with `https://` (`http://` only for
+   this computer, such as a developer's stand), and the token is never pasted into it.
 
 Claude Code keeps both from then on: the address in its settings, the token in the protected store of the
 computer (the Keychain on a Mac). Nothing has to be entered again after the terminal or the computer restarts.

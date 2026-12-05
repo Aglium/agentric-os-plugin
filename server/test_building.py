@@ -109,6 +109,47 @@ class Connection(unittest.TestCase):
         routes[0]["route"]["from"]["steps"].append({"throwException": {"id": "x", "exceptionType": "java.lang.RuntimeException", "message": "no"}})
         self.assertIn("refuses with one of", self.problems(DESCRIPTION, routes))
 
+    # what Camel 4.14 (the connections' program) does with these texts, tried on it: True, the routes start
+    SETTINGS_SAID = {
+        '{"a":{"b":1}}': True, "x }} y": True, "{{orders.api-key}}/orders": True, "{{?orders.api-key}}": True,
+        '{{orders.api-key}} "}}"': True, "{{{orders.api-key}}}": True, "{{orders.api-key}}}": True,
+        '{"a": {"b": "{{orders.api-key}}"} }': True,
+        '{"a":"{{orders.api-key}}"}}': False, '{"a":{"b":{{orders.api-key}}}}': False, "{{orders.api-key}}}}": False,
+        '{{orders.api-key}} {"a":{"b":1}}': False, '{"a":{"b":1}} {{orders.api-key}}': False, "{{orders.api-key}/orders": False,
+        "{{orders.api-key}} {{": False, "\\{{orders.api-key}}": False,
+    }
+    CONDITIONS = {
+        "${header.x} != null": True, "${header.a} !contains 'x'": True, "${header.a} !in 'x,y'": True,
+        "${header.a} !regex 'x'": True, "${header.x} !=~ 'a'": True, "${header.x} !is 'java.lang.String'": True,
+        "${header.x} !range '1..2'": True, "${header.x} !~~ 'a'": True, "${header.x} == '!a'": True,
+        "${header.x} == 'a' && ${body} contains '!'": True,
+        "!${header.x}": False, "!${header.x} == 'a'": False, "${header.x} != null && !${header.y}": False,
+        "${header.x} == 'a' || !${header.y}": False, "${header.x}!=null": False, "${header.x} !== 'a'": False,
+        "${header.x} ! contains 'a'": False, "${header.x} !startsWith 'a'": False, "!true": False, "${!header.x}": False,
+    }
+
+    def test_braces_around_settings_as_the_connections_program_reads_them(self):
+        for text, starts in self.SETTINGS_SAID.items():
+            routes = copy.deepcopy(ROUTES)
+            routes[0]["route"]["from"]["steps"].append({"setBody": {"id": "orders.get.body", "constant": text}})
+            said = self.problems(DESCRIPTION, routes)
+            self.assertEqual(starts, "cannot start its routes" not in said, "%s: %s" % (text, said))
+
+    def test_a_condition_with_a_not_sign_simple_does_not_take(self):
+        for condition, starts in self.CONDITIONS.items():
+            for shape in ({"filter": {"id": "orders.get.only", "simple": condition, "steps": []}},
+                          {"choice": {"id": "orders.get.which", "when": [{"simple": condition, "steps": []}], "otherwise": {"steps": []}}},
+                          {"filter": {"id": "orders.get.only", "expression": {"simple": {"expression": condition}}, "steps": []}}):
+                routes = copy.deepcopy(ROUTES)
+                routes[0]["route"]["from"]["steps"].append(shape)
+                said = self.problems(DESCRIPTION, routes)
+                self.assertEqual(starts, "cannot" not in said, "%s in %s: %s" % (condition, shape, said))
+
+    def test_a_not_sign_in_a_value_that_is_not_a_condition_is_only_text(self):
+        routes = copy.deepcopy(ROUTES)
+        routes[0]["route"]["from"]["steps"].append({"setBody": {"id": "orders.get.body", "simple": "Hello ${header.name}!"}})
+        self.assertEqual("", self.problems(DESCRIPTION, routes))
+
 
 PLAN = {
     "key": "orderThanks", "name": "Thank a customer for a paid order", "start": "read",
@@ -179,6 +220,42 @@ class Workflow(unittest.TestCase):
     def test_names_the_installation_does_not_have(self):
         known = {"connections": {"orders": {"order.get": "read"}}, "agents": set(), "texts": {"order-thanks"}}
         self.assertIn("There is no agent “order-reader”", self.problems(PLAN, known))
+
+    def warnings(self, plan, known=None):
+        return " / ".join(p["what"] for p in build_workflow.check(SCHEMA, plan, known).warnings)
+
+    def sending(self, on_error):
+        plan = copy.deepcopy(PLAN)
+        plan["steps"][4]["next"] = "send"
+        plan["steps"].insert(5, {"id": "send", "name": "Send the thanks", "block": "callConnector",
+                                 "fields": {"connector": "mail", "operation": "message.send", "arg.to": "${subjectId}"},
+                                 "next": "done", "onError": on_error})
+        return plan
+
+    def test_needs_approval_led_anywhere_but_to_an_approval_step_is_warned_about(self):
+        for on_error in ({"APPROVAL_REQUIRED": "late", "DENIED": "late"}, {"*": "late"}):
+            self.assertIn("the action is never carried out", self.warnings(self.sending(on_error)), on_error)
+        for on_error in ({"APPROVAL_REQUIRED": "approve"}, {"DENIED": "late"}):
+            self.assertNotIn("never carried out", self.warnings(self.sending(on_error)), on_error)
+        # a read never waits for approval, so its way for every error is left alone
+        plan = self.sending({"*": "late"})
+        self.assertNotIn("never carried out", self.warnings(plan, {"connections": {"mail": {"message.send": "read"}}}))
+
+    def reading_claims(self, read):
+        plan = copy.deepcopy(PLAN)
+        next(s for s in plan["steps"] if s["id"] == "late")["fields"]["reason"] = read
+        return plan
+
+    def test_a_claim_the_agent_never_gives_is_refused_and_one_it_is_not_told_to_give_is_warned_about(self):
+        read = "${decision.claimed.total}"
+        self.assertIn("gives no claims", self.problems(self.reading_claims(read), {"claims": {"order-reader": None}}))
+        self.assertIn("may be empty", self.warnings(self.reading_claims(read), {"claims": {"order-reader": ["discount"]}}))
+        self.assertNotIn("claimed", self.warnings(self.reading_claims(read), {"claims": {"order-reader": ["total"]}}))
+        # an agent not known, or one filling in a table, is not judged here
+        self.assertNotIn("claimed", self.problems(self.reading_claims(read), {"claims": {}}))
+        plan = self.reading_claims(read)
+        plan["steps"][2]["fields"]["table"] = "order-lines"
+        self.assertNotIn("claimed", self.problems(plan, {"claims": {"order-reader": None}}))
 
 
 POLICY = {"key": "ordersPolicy", "name": "Orders: what may be done without asking", "about": "What goes out by itself", "policy": True,

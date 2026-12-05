@@ -36,7 +36,7 @@ class Schema:
             path = os.path.join(CARRIED, *name.split("/"))
             if not os.path.isfile(path):
                 raise LookupError("the schema has no file %s" % name)
-            with open(path, encoding="utf-8") as f:
+            with open(path, encoding="utf-8-sig") as f:
                 value = json.load(f)
             self.source = self.source or "carried"
         self.files[name] = value

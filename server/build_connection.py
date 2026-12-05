@@ -5,7 +5,9 @@ A connection is given as data: the description as an object shaped like connecto
 like Camel's YAML DSL. It is checked against the schema: the description's format and what holds it together, the
 routes against Camel's own YAML DSL schema and catalog (every address, every option), and both against the contract
 the routes keep with the platform (a route for every operation, settings named and never written in, refusals,
-events, no code in routes). What is wrong is said with where it is; YAML is written only from what passed.
+events, no code in routes), and for what Camel itself would refuse when the routes start: a ! simple does not take in
+a condition, a }} or {{ that closes or opens no setting. What is wrong is said with where it is; YAML is written only
+from what passed.
 """
 import re
 
@@ -16,6 +18,8 @@ PLACE = re.compile(r"\{\{(\?)?([^}:]+)(:[^}]*)?\}\}")
 SCRIPTS = {"groovy", "js", "java", "joor", "python", "mvel", "ognl", "spel", "csimple", "datasonnet"}
 ENDPOINT_STEPS = {"to", "toD", "enrich", "pollEnrich", "wireTap", "poll"}
 NESTED = ("steps", "when", "otherwise", "doCatch", "doFinally")
+# what the not-sign may begin in a condition of Camel's simple language (4.14), each after a space: !=, !=~, !contains...
+NOT_OPERATOR = re.compile(r"(?<=\s)!(=~|=|contains|~~|regex|in|is|range)(?=\s)")
 
 
 class Report:
@@ -226,6 +230,10 @@ def _routes_keep_the_contract(schema, description, routes, report):
                 bean = body.get("ref") or body.get("beanType")
                 if bean and bean not in helpers:
                     report.warn(here, "uses “%s”, a helper of a connection the platform comes with; a new connection does not build on it" % bean)
+            if kind in ("filter", "validate"):
+                _condition(body, here, report)
+            if kind == "loop" and body.get("doWhile") in (True, "true"):
+                _condition(body, here, report)
             if kind == "throwException":
                 if body.get("exceptionType") not in refusals and not guarded:
                     report.problem(here, "A route refuses with one of: %s" % ", ".join(sorted(refusals)))
@@ -241,6 +249,10 @@ def _routes_keep_the_contract(schema, description, routes, report):
                     for i, child in enumerate(inner):
                         if nested == "when" or nested == "doCatch":
                             branch = "%s.%s[%d]" % (here, nested, i)
+                            if nested == "when":
+                                _condition(child, branch, report)
+                            elif isinstance(child, dict) and isinstance(child.get("onWhen"), dict):
+                                _condition(child["onWhen"], branch + ".onWhen", report)
                             for j, s in enumerate((child or {}).get("steps") or []):
                                 step(s, "%s.steps[%d]" % (branch, j), guarded)
                         else:
@@ -288,6 +300,13 @@ def _routes_keep_the_contract(schema, description, routes, report):
         report.problem("routes", "The source(s) %s send events themselves, but no route sends any to direct:agentricos.events.publish" % ", ".join(map(str, pushed)))
 
     for at, text in _texts(routes, "routes"):
+        settings_said = _settings_said(text)
+        if settings_said:
+            report.problem(at, settings_said)
+            continue
+        if "${!" in text:
+            report.problem(at, "“%s” cannot be read by the connection's program: in simple there is no ! inside ${...}. "
+                               "Compare the value instead, such as ${header.found} == false" % text)
         for place in PLACE.finditer(text):
             key = place.group(2)
             if key not in settings and key not in optional:
@@ -297,6 +316,61 @@ def _routes_keep_the_contract(schema, description, routes, report):
     for key in settings | optional:
         if not any(re.search(r"\{\{\??%s(:[^}]*)?\}\}" % re.escape(key), text) for _, text in _texts(routes, "")):
             report.warn("description", "The setting “%s” is listed, but no route uses it" % key)
+
+
+def _settings_said(text):
+    """Why the connection's program cannot put the settings into a text, as Camel (4.14) reads {{ and }}; None when it can.
+
+    A text with no {{ is left as it is. Otherwise each }} closes the nearest {{ before it, and a }} or {{ left over stops
+    the routes from starting ("Missing {{", "Missing }}"). A }} or {{ between double quotes, as "}}", is left alone, and
+    so is \\{{, which opens nothing."""
+    if "{{" not in text:
+        return None
+    rest = text
+    while True:
+        close = _unquoted(rest, "}}", lambda t, at: t.find("}}", at + 1), -1)
+        if close == -1:
+            if _unquoted(rest, "{{", lambda t, at: t.rfind("{{", 0, at) if at > 0 else -1, len(rest)) != -1:
+                return ("“%s” opens a setting with {{ and never closes it with }}, so the connection's program cannot start "
+                        "its routes. Name a setting as {{name}}" % text)
+            return None
+        start = _unquoted(rest, "{{", lambda t, at: t.rfind("{{", 0, at) if at > 0 else -1, close)
+        if start == -1:
+            return ("“%s” has }} that closes no setting, so the connection's program cannot start its routes: in a text that "
+                    "names a setting with {{...}}, every }} is read as the end of one. Write the other closing braces apart, "
+                    "as } }, or give the text without a setting in it" % text)
+        rest = rest[:start] + "\u0000" + rest[close + 2:]
+
+
+def _unquoted(text, token, step, start):
+    """The place of the next token that is not between double quotes ("}}"), searching with step from start; -1 if none."""
+    at = step(text, start)
+    while at > 0 and (text[at - 1] == '"' and text[at + len(token):at + len(token) + 1] == '"' or token == "{{" and text[at - 1] == "\\"):
+        at = step(text, at)
+    return at
+
+
+def _condition(body, at, report):
+    """A condition in simple that Camel cannot read: a ! it does not take, which stops the routes from starting."""
+    said = body.get("simple") if isinstance(body, dict) else None
+    if said is None and isinstance(body, dict) and isinstance(body.get("expression"), dict):
+        said = body["expression"].get("simple")
+    if isinstance(said, dict):
+        said = said.get("expression")
+    if not isinstance(said, str):
+        return
+    outside = re.sub(r"\$\{[^}]*\}|'[^']*'|\"[^\"]*\"", lambda m: " " * len(m.group(0)), said)
+    for sign in re.finditer("!", outside):
+        if not _a_not_operator(outside, sign.start()):
+            report.problem(at, "The condition “%s” cannot be read by the connection's program, so its routes cannot start: "
+                               "simple has no ! before a value or a condition. Compare instead, such as "
+                               "${header.found} == false or ${header.status} != 'DONE'; the operators that may begin "
+                               "with ! are !=, !=~, !contains, !~~, !regex, !in, !is and !range, with a space before" % said)
+            return
+
+
+def _a_not_operator(text, at):
+    return at > 0 and text[at - 1].isspace() and NOT_OPERATOR.match(text, at) is not None
 
 
 def _texts(value, at):

@@ -45,8 +45,8 @@ class Report:
 
 def check(schema, plan, known=None):
     """What is wrong with a plan. known: what the installation or the solution offers, to check names against:
-    {"connections": {name: {operation: kind}}, "agents": set, "texts": set, "rules": set, "calculations": set}
-    (each left out when not known)."""
+    {"connections": {name: {operation: kind}}, "agents": set, "texts": set, "rules": set, "calculations": set,
+    "claims": {agent: [values it must give] or None when it gives none}} (each left out when not known)."""
     report = Report()
     known = known or {}
     blocks = {b["key"]: b for b in schema.file("blocks.json")}
@@ -82,6 +82,8 @@ def check(schema, plan, known=None):
     if report.problems:
         return report
     _check_values(plan, by_id, blocks, workflow, report)
+    _check_approval_ways(by_id, known, report)
+    _check_claims(by_id, blocks, known, report)
     if not any(step.get("byHandMinutes") for step in by_id.values()) and not plan.get("byHandMinutes"):
         report.warn("plan", "Nothing says how long a person would take to do this work (byHandMinutes, byHandRole), so "
                             "the installation counts no saving for it. Say it on the steps that do a person's work, honestly")
@@ -325,6 +327,97 @@ def _check_values(plan, by_id, blocks, workflow, report):
                 report.problem("steps[%s]" % step_id, "uses “%s” before it is worked out on every way here: on some way to this step no step has set it yet" % name)
             else:
                 report.problem("steps[%s]" % step_id, "uses “%s”, which no step of the workflow sets and a case does not start with" % name)
+
+
+def _check_approval_ways(by_id, known, report):
+    """A way for "needs approval" (APPROVAL_REQUIRED, or * of a step that calls a connection) leads, past choices, only to
+    an approval step: anywhere else the case goes on without the person and the action is never carried out."""
+    for step_id, step in by_id.items():
+        if _kind_of(step) != "block" or step["block"] != "callConnector":
+            continue
+        fields = step.get("fields") or {}
+        operations = (known.get("connections") or {}).get(fields.get("connector")) or {}
+        if operations.get(fields.get("operation")) == "read":
+            continue  # a read never waits for approval
+        for code, target in (step.get("onError") or {}).items():
+            if code not in ("APPROVAL_REQUIRED", "*"):
+                continue
+            elsewhere = _past_choices(target, by_id)
+            if elsewhere:
+                report.warn("steps[%s].onError.%s" % (step_id, code),
+                            "When the approval rules want a person to approve what this step does, the case goes on to “%s” "
+                            "instead of asking them: nobody's decision moves it on and the action is never carried out, as if "
+                            "declined. Lead it to an approval step that goes back to this one once approved, or leave "
+                            "APPROVAL_REQUIRED out (and use named codes instead of *): the step then waits for the decision itself"
+                            % (by_id[elsewhere].get("name") or elsewhere))
+
+
+def _past_choices(target, by_id, seen=None):
+    """The first step, past choices, a way reaches that is not an approval step; None when every way reaches one."""
+    seen = seen if seen is not None else set()
+    if target in seen or target not in by_id:
+        return None
+    seen.add(target)
+    step = by_id[target]
+    kind = _kind_of(step)
+    if kind == "approval":
+        return None
+    if kind == "choose":
+        for way in step["choose"]:
+            found = _past_choices(way.get("to"), by_id, seen) if isinstance(way, dict) else None
+            if found:
+                return found
+        return None
+    return target
+
+
+CLAIMED = re.compile(r"(?<![A-Za-z0-9_.])([A-Za-z_][A-Za-z0-9_]*)\.claimed\.([A-Za-z_][A-Za-z0-9_]*)")
+
+
+def _check_claims(by_id, blocks, known, report):
+    """A read of <result>.claimed.<name> names a value the agent of that step gives: with no claims at all it is always
+    empty (refused by the installation), and a name it is not told to give may be empty (warned)."""
+    claims = known.get("claims")
+    if claims is None:
+        return
+    results = {}
+    for step in by_id.values():
+        if _kind_of(step) != "block" or step["block"] != "runAgent":
+            continue
+        fields = step.get("fields") or {}
+        agent, result = fields.get("agent"), fields.get("resultVariable") or "decision"
+        if not isinstance(agent, str) or "${" in agent or agent not in claims or "${" in str(result):
+            results.setdefault(result, []).append(None)  # not known: nothing is said about it
+            continue
+        values = claims[agent]
+        names = {v.split(".", 1)[0] for v in values or []}
+        # a step that has the agent fill in a table asks for claims of its lines, which are not known here
+        results.setdefault(result, []).append((agent, names, values is not None or bool(fields.get("table")), bool(fields.get("table"))))
+    if not results:
+        return
+    for step_id, step in by_id.items():
+        texts = [v for v in (step.get("fields") or {}).values() if isinstance(v, str)]
+        texts += [v for v in (step.get("set") or {}).values() if isinstance(v, str)] if isinstance(step.get("set"), dict) else []
+        texts += [w.get("when") for w in step.get("choose") or [] if isinstance(w, dict) and isinstance(w.get("when"), str)]
+        said = set()
+        for text in texts:
+            for result, value in CLAIMED.findall(text):
+                givers = results.get(result)
+                if not givers or (result, value) in said:
+                    continue
+                said.add((result, value))
+                if any(g is None or g[3] or value in g[1] for g in givers):
+                    continue
+                agents = " or ".join("“%s”" % g[0] for g in givers)
+                if any(g[2] for g in givers):
+                    report.warn("steps[%s]" % step_id, "reads “%s” of what the agent %s claimed, and the agent is not told to give it, "
+                                "so it may be empty. Name “%s” among the values the agent's profile gives as claims (claims.values)"
+                                % (value, agents, value))
+                else:
+                    report.problem("steps[%s]" % step_id, "reads “%s” of what the agent %s claimed, but the agent gives no claims, so it "
+                                   "would always be empty and the installation refuses it. Have the agent give claims with “%s” among "
+                                   "claims.values (apply that change of the agent first), or read the value from elsewhere"
+                                   % (value, agents, value))
 
 
 # --- writing ---------------------------------------------------------------------------------------------------

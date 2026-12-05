@@ -21,8 +21,8 @@
     "receiveTask": "Only with the waitForEvent block, as an execution listener on start and on end",
     "userTask": "Only an approval: flowable:category=\"approval\", reached only from the APPROVAL_REQUIRED boundary event of a step whose action waits for approval (directly or through gateways); reached any other way it is refused, as nobody would ever be asked. Other user tasks are never shown to anybody (warned). No task listeners.",
     "scriptTask": "Only an expression: scriptFormat=\"juel\", such as setting a variable",
-    "refused": ["callActivity", "sendTask", "task listeners", "execution listeners other than waitForEvent", "scripts other than juel", "service tasks that are not a block", "a block without its required fields", "an agent that does not exist"],
-    "warned": ["an operation no connection offers", "a step that calls a connection or an agent without flowable:async=\"true\"", "a user task operators will never be shown"]
+    "refused": ["callActivity", "sendTask", "task listeners", "execution listeners other than waitForEvent", "scripts other than juel", "service tasks that are not a block", "a block without its required fields", "an agent that does not exist", "a read of <result>.claimed.<name> of a runAgent step whose agent gives no claims (no claims in its profile, no table on the step), as it would always be empty; a name neither in claims.values nor a line of the step's table is warned about, as it may be empty"],
+    "warned": ["an operation no connection offers", "a step that calls a connection or an agent without flowable:async=\"true\"", "a user task operators will never be shown", "an APPROVAL_REQUIRED boundary event (or, on a callConnector step, one for every error) that leads (directly or through gateways) anywhere but to an approval user task: the case goes on without the person and the action is never carried out, as if declined; draw it to an approval task that goes back to the step once approved, or draw none and the step waits for the decision itself"]
   },
   "fieldValues": {
     "string": "<flowable:field name=\"x\"><flowable:string><![CDATA[a value as written]]></flowable:string></flowable:field>",
@@ -43,7 +43,7 @@
       "outcome": "how the case ended; otherwise it closes as RESOLVED",
       "revenue": "money the case brought in, an amount"
     },
-    "rule": "A block that keeps a result keeps it under resultVariable (its default is in its description). A value is only there after the step that keeps it has run: a later step names it, an earlier one cannot."
+    "rule": "A block that keeps a result keeps it under resultVariable (its default is in its description). A value is only there after the step that keeps it has run: a later step names it, an earlier one cannot. What an agent claimed is <result>.claimed.<name>, sure to be there only for a name in its profile's claims.values or a line of the step's table."
   },
   "valueNames": {
     "description": "In texts, goals and the places of a text a value is named by where it comes from",

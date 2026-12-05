@@ -20,9 +20,12 @@ proposes runs until it is applied.
 """
 
 import base64
+import io
+import ipaddress
 import json
 import mimetypes
 import os
+import re
 import socket
 import sys
 import urllib.error
@@ -62,7 +65,8 @@ def from_file():
     """What the settings file says, or nothing when there is no file. Refuses a file others can read."""
     path = os.path.expanduser(CONFIG_FILE)
     try:
-        with open(path, encoding="utf-8") as file:
+        # utf-8-sig: a file saved by Notepad on Windows starts with a byte-order mark
+        with open(path, encoding="utf-8-sig") as file:
             # the rights that matter are those of the file that was opened, not of a name that can change
             if os.name != "nt" and os.fstat(file.fileno()).st_mode & 0o077:
                 raise Refused("The file %s holds the access token but other people on this computer can read it, "
@@ -95,7 +99,73 @@ def where_and_token():
     if not token:
         raise Refused("There is no access token. Create an access in the Control Center under 'AI agent access'. "
                       + HOW_TO_SET)
-    return base.rstrip("/"), token
+    return checked_address(base, token), checked_token(token)
+
+
+LOOPBACK = ("localhost", "127.0.0.1", "::1")
+HOST = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$")
+TOKEN_LIKE = re.compile(r"aos_[A-Za-z0-9_-]{8,}")
+
+
+def checked_address(base, token):
+    """The installation's address as a plain web address, or a refusal that never repeats what was given: a token
+    pasted into the same field would otherwise be shown back in the error."""
+    why = None
+    if token in base or TOKEN_LIKE.search(base):
+        why = ("It seems to hold the access token as well. The address and the token are two separate settings: "
+               "the address alone, e.g. https://ops.example.com, and the token (aos_...) on its own.")
+    elif any(c.isspace() or ord(c) < 32 for c in base):
+        why = "It has spaces or line breaks in it, so it may hold something besides the address."
+    else:
+        try:
+            parts = urllib.parse.urlsplit(base)
+            host = parts.hostname or ""
+            parts.port  # a port that is not a number is refused here
+        except ValueError:
+            parts, host = None, ""
+        if parts is None or parts.scheme not in ("https", "http") or not host:
+            why = "It should start with https:// followed by the installation's name, e.g. https://ops.example.com."
+        elif parts.username is not None or parts.password is not None or parts.query or parts.fragment:
+            why = "It should be the address alone, with no name, password, ? or # in it."
+        elif not (HOST.match(host) or ip_address(host)):
+            why = "The name after https:// holds characters a web address cannot have."
+        elif parts.scheme == "http" and not (host in LOOPBACK or host.endswith(".localhost")
+                                             or (ip_address(host) and ip_address(host).is_loopback)):
+            why = "It should start with https://, so that the token is not sent unprotected over the network."
+    if why:
+        raise Refused("The installation's address is not usable. " + why + " " + HOW_TO_SET)
+    return base.rstrip("/")
+
+
+def ip_address(host):
+    """The host as an IP address (an IPv6 one is written in brackets in an address), or None when it is a name."""
+    try:
+        return ipaddress.ip_address(host)
+    except ValueError:
+        return None
+
+
+def checked_token(token):
+    if any(c.isspace() or ord(c) < 32 for c in token) or "://" in token:
+        raise Refused("The access token is not usable: it has spaces, line breaks or an address in it. It should be "
+                      "the token alone, as the Control Center gave it (aos_...). " + HOW_TO_SET)
+    return token
+
+
+def without_secrets(text):
+    """Text that leaves the server with any access token taken out, whatever path it came by."""
+    text = str(text)
+    for name in ("AGENTRIC_OS_TOKEN",):
+        secret = os.environ.get(name, "").strip()
+        if len(secret) >= 8:
+            text = text.replace(secret, "[the access token]")
+    try:
+        secret = str(from_file().get("token") or "").strip()
+        if len(secret) >= 8:
+            text = text.replace(secret, "[the access token]")
+    except Refused:
+        pass
+    return TOKEN_LIKE.sub("[the access token]", text)
 
 
 def call(method, path, body=None, query=None):
@@ -157,8 +227,9 @@ def send(method, path, data, content_type, query=None):
             answer = None
         raise Refused(explain(error.code, text, method, path), error.code, answer)
     except urllib.error.URLError as error:
+        # only the name of the installation is said: whatever else was pasted into the address stays unsaid
         raise Refused("The installation at %s cannot be reached (%s). Check the address and the network."
-                      % (base, error.reason))
+                      % (urllib.parse.urlsplit(base).hostname or "the address set", error.reason))
     except (TimeoutError, socket.timeout):
         raise Refused("The installation did not answer within %d seconds." % TIMEOUT)
 
@@ -1300,6 +1371,14 @@ def propose_connection(a):
     return schema_said(report.answer(installationSays=looked, draft=draft))
 
 
+def claims_of(agent):
+    """The values an agent's profile gives as claims, or None when it gives none."""
+    claims = agent.get("claims")
+    if not isinstance(claims, dict):
+        return None
+    return [str(v) for v in claims.get("values") or []]
+
+
 def known_here(solution=None, folder=None, connections=None):
     """What a workflow or a solution may name: what the installation has, when it is reached, and what the solution
     being built brings. A list the installation could not give is left out, so it is not checked against."""
@@ -1312,7 +1391,9 @@ def known_here(solution=None, folder=None, connections=None):
             for source in (c.get("manifest") or {}).get("eventSources") or []:
                 if source.get("operation"):
                     known["connections"][c["name"]].setdefault(source["operation"], "read")
-        known["agents"] = {a["key"] for a in call("GET", "/api/agents")}
+        agents = call("GET", "/api/agents")
+        known["agents"] = {a["key"] for a in agents}
+        known["claims"] = {a["key"]: claims_of(a) for a in agents}
         known["texts"] = {t["key"] for t in call("GET", "/api/texts")}
         known["rules"] = {d["key"] for d in call("GET", "/api/decisions")}
         known["calculations"] = {c["key"] for c in call("GET", "/api/calculation-sheets")}
@@ -1326,6 +1407,8 @@ def known_here(solution=None, folder=None, connections=None):
         for name, items in (("agents", "agents"), ("texts", "texts"), ("calculations", "calculations")):
             if solution.get(items):
                 known[name] = set(known.get(name) or set()) | {i.get("key") for i in solution[items] if isinstance(i, dict)}
+        if solution.get("agents"):
+            known.setdefault("claims", {}).update({i.get("key"): claims_of(i) for i in solution["agents"] if isinstance(i, dict)})
         if folder and solution.get("decisions"):
             rules = set(known.get("rules") or set())
             for name in solution["decisions"]:
@@ -1412,10 +1495,13 @@ def propose_workflow(a):
     payload = {"name": a["plan"]["name"], "processKey": a["plan"]["key"], "bpmnXml": xml}
     # a new workflow starts in Test run with the events it is given; one the installation has keeps Test run or Live,
     # and the events that open its cases, as they are unless they are given
+    # only the version everybody has counts: a draft without a tenant changes that one, not a tenant's own
     try:
-        here = any(w.get("key") == a["plan"]["key"] for w in call("GET", "/api/case-types"))
-    except Refused:
-        here = False
+        here = any(w.get("key") == a["plan"]["key"] and not w.get("tenantId") for w in call("GET", "/api/case-types"))
+    except Refused as refused:
+        # guessing "new" here would turn a live workflow to Test run and take away the events that open its cases
+        raise Refused("Nothing was proposed: the installation's workflows could not be read, so it is not known whether "
+                      "“%s” is new or one it already runs. Try again in a moment. (%s)" % (a["plan"]["key"], refused))
     if not here:
         payload["shadow"] = True
     if a.get("startOn") is not None or not here:
@@ -1628,7 +1714,7 @@ def handle(message):
             return {"content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False, indent=1)}],
                     "isError": False}
         except Refused as refused:
-            return {"content": [{"type": "text", "text": str(refused)}], "isError": True}
+            return {"content": [{"type": "text", "text": without_secrets(refused)}], "isError": True}
         except KeyError as missing:
             return {"content": [{"type": "text", "text": "missing argument: %s" % missing}], "isError": True}
     if method in ("resources/list",):
@@ -1638,9 +1724,20 @@ def handle(message):
     raise NotImplementedError(method)
 
 
-def main():
-    out = sys.stdout
-    for line in sys.stdin:
+def utf8(stream, writing):
+    """The stream as UTF-8 text, whatever this computer's code page is (Windows: cp1252, cp1251, ...)."""
+    raw = getattr(stream, "buffer", stream)
+    if writing:
+        return io.TextIOWrapper(raw, encoding="utf-8", errors="replace", newline="\n", write_through=True)
+    return io.TextIOWrapper(raw, encoding="utf-8", errors="replace", newline=None)
+
+
+def main(stdin=None, stdout=None):
+    """MCP over stdio. Messages are UTF-8 by the protocol, so they are read and written as such on every system,
+    without relying on PYTHONUTF8 or the console's code page."""
+    source = utf8(stdin or sys.stdin, False)
+    out = utf8(stdout or sys.stdout, True)
+    for line in source:
         line = line.strip()
         if not line:
             continue
@@ -1651,7 +1748,7 @@ def main():
                                   "error": {"code": -32700, "message": "parse error"}}) + "\n")
             out.flush()
             continue
-        if "id" not in message:  # a notification: nothing to answer
+        if not isinstance(message, dict) or "id" not in message:  # a notification: nothing to answer
             continue
         try:
             reply = {"jsonrpc": "2.0", "id": message["id"], "result": handle(message)}
@@ -1659,12 +1756,12 @@ def main():
             reply = {"jsonrpc": "2.0", "id": message["id"],
                      "error": {"code": -32601, "message": "method not found: %s" % error}}
         except LookupError as error:
-            reply = {"jsonrpc": "2.0", "id": message["id"], "error": {"code": -32602, "message": str(error)}}
+            reply = {"jsonrpc": "2.0", "id": message["id"], "error": {"code": -32602, "message": without_secrets(error)}}
         except Exception as error:  # never let one call take the server down
-            reply = {"jsonrpc": "2.0", "id": message["id"], "error": {"code": -32603, "message": repr(error)}}
+            reply = {"jsonrpc": "2.0", "id": message["id"],
+                     "error": {"code": -32603, "message": without_secrets(repr(error))}}
         out.write(json.dumps(reply, ensure_ascii=False) + "\n")
         out.flush()
-
 
 if __name__ == "__main__":
     main()
