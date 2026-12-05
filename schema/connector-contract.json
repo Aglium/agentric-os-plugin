@@ -93,7 +93,7 @@
       "refuses": "REJECTED when the key or the audience is missing or Google refuses the account; UNAVAILABLE when Google cannot be reached"
     }
   ],
-  "platformHelpers": "The program also carries helpers of the connections the platform comes with (mailbox, notes, records, documents, calendly, googleCalendar). They belong to those connections and may change with them: a new connection does not build on them.",
+  "platformHelpers": "The program also carries helpers of the connections the platform comes with (mailbox, notes, records, documents, googleCalendar). They belong to those connections and may change with them: a new connection does not build on them.",
   "authentication": {
     "rule": "Send what a system signs in with as a header the route sets itself, from a setting: setHeader Authorization with simple \"Bearer {{<connection>.api-key}}\" (or the header the system asks for). The http component's own sign-in options (authMethod, authBearerToken, authUsername, authPassword) send nothing until the system asks for it the HTTP way (a 401 with WWW-Authenticate); many systems with an API key never ask, and the requests then go out signed in as nobody.",
     "never": "A key in the address, in a log line or in an error message"

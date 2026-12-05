@@ -5,6 +5,7 @@ does adds a line under Unreleased in the same commit (see AGENTS.md).
 
 ## Unreleased
 
+- The schema's copy no longer names a Calendly helper among those of the platform's connections: Calendly is reached by plain routes, which a connection the plugin builds can do too.
 - `propose_workflow` keeps a workflow the installation has in Test run or Live as it is, and keeps the events that open its cases unless `startOn` is given. Before, every fix of a live workflow came back in Test run and needed a second draft to make it Live again, and a fix made without `startOn` took away the event that opens its cases. A new workflow still comes in Test run.
 - The skill says how to make the first version of a new workflow: agree on one page what opens a case, what done is, what must never happen and how the first runs are tested, before building; mark each fact the user acts on as checked (and where) or as an assumption; build only with the plugin's builders, never with scripts of one's own; walk every way of the plan, error ways and approvals among them, before proposing; and say beforehand that Test run stops at the first step that needs what an action answered.
 
