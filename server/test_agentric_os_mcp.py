@@ -235,6 +235,44 @@ class SolutionProposed(unittest.TestCase):
                     server.propose_solution({"folder": folder, "solution": solution, "note": "why"})
 
 
+class WorkflowProposed(unittest.TestCase):
+    """A fix of a workflow the installation has keeps it Live and keeps the events that open its cases."""
+
+    def propose(self, key, here, **more):
+        posted = []
+
+        def call(method, path, body=None, query=None):
+            if path == "/api/case-types":
+                return [{"key": k} for k in here]
+            if method == "POST" and path == "/api/changes":
+                posted.append(body)
+                return {"id": "d1"}
+            return {}
+
+        plan = {"key": key, "name": "W"}
+        ok = mock.Mock(problems=[], answer=lambda **kw: kw)
+        with mock.patch.object(server.build_workflow, "check", return_value=ok), \
+                mock.patch.object(server.build_workflow, "bpmn", return_value="<definitions/>"), \
+                mock.patch.object(server, "known_here", return_value={}), \
+                mock.patch.object(server, "call", side_effect=call), \
+                mock.patch.object(server, "schema_said", side_effect=lambda x: x):
+            server.propose_workflow(dict({"plan": plan, "note": "why"}, **more))
+        return posted[0]["payload"]
+
+    def test_a_workflow_the_installation_has_keeps_its_run_and_its_events(self):
+        payload = self.propose("w", ["w"])
+        self.assertNotIn("shadow", payload)
+        self.assertNotIn("startOn", payload)
+
+    def test_events_given_for_a_workflow_it_has_are_proposed(self):
+        self.assertEqual(["e"], self.propose("w", ["w"], startOn=["e"])["startOn"])
+
+    def test_a_new_workflow_comes_in_test_run(self):
+        payload = self.propose("w", [])
+        self.assertTrue(payload["shadow"])
+        self.assertEqual([], payload["startOn"])
+
+
 class Problems(unittest.TestCase):
     """A draft names the problem it is about, and the problems, situations and Test run can be read."""
 

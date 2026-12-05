@@ -119,6 +119,38 @@ is made of the same few general parts, and you change them through the `agentric
 11. **Keep it general.** Express the business through these parts. Do not invent special fields or hard-code one
    customer's data in a process: put values in settings, wording in texts, decisions in rules.
 
+## The first version of a new workflow
+
+A new workflow has nothing to be compared with yet, and every run on a real installation costs the user a round of
+applying drafts, starting programs and reading cases. So the first version is made right before it is run:
+
+1. **Ask before building.** Before the first draft, agree with the user, in their words and on one page: what opens a
+   case and for which subject; what "done" is and how it is seen in the system; what must never happen (sending twice,
+   acting on a subject somebody else is already working on, spending more than a limit); which steps need a person and
+   who that is; what each connected system answers when it refuses; and which test data and stand-in systems the first
+   runs will use. Ask what you cannot find out yourself, a few questions at a time, and have the user confirm the page.
+   Build from that page; when it changes, say so.
+2. **Say what you checked and what you guess.** A fact the user is about to act on (choose an option, ask somebody for
+   access, create test data) is marked as checked, with where you saw it, or as an assumption, with what it rests on.
+   Check it in the record that shows it directly before the user decides, not after.
+3. **Build only with these tools.** Make every connection, workflow, table of rules and solution as data with the
+   builders here and check it with their checks. Do not write your own scripts that build, check or patch them: two
+   copies of a workflow drift apart. When a tool cannot say what you need, tell the user what is missing instead.
+4. **Walk every way before proposing.** Besides `check_workflow_plan`, go through the plan by hand, step by step, for
+   the way things go well and for every error way and every choice: what each step reads (an agent's values only as its
+   claims give them, a value in the form the next operation takes it, such as a file's name), where each error code
+   leads (an action the rules send for approval ends with `APPROVAL_REQUIRED`, and that way leads to a person's
+   approval, never to a refusal), and that every way ends. Make an agent give a value exactly as its source shows it
+   (the platform checks the quoted words against the source) and change its form in a later step. Examples come only
+   from cases a person judged, so a new agent has none yet: after its first test case, check what it gave with
+   `list_weak_values` and `explain_value` before the workflow goes further. Tell the user which ways the first run
+   will not reach.
+5. **Plan the test with the user.** In Test run actions are recorded, not carried out, so a case stops at the first step
+   that needs what an action answered. Say so before the first run, and agree how the test goes: on stand-in
+   connections (themselves checked with `check_connection`), with the workflow limited to the test subject
+   (`startWhen`), switched off until the test, with a daily limit for AI. A fix of a workflow the installation has is
+   one draft: it keeps Test run or Live as it is.
+
 ## Building a connection, a workflow or a solution
 
 Configurations are built as data and checked against the schema (what a configuration may say), never written by
@@ -135,7 +167,8 @@ installation is reached (then the installation checks again when a draft is prop
 - **A workflow**: `workflow_parts` (the blocks, their fields and how they end; what else a workflow may contain), then a
   plan: steps that are blocks, choices, values worked out, approvals and ends, with `next`, `onError` and timers.
   `check_workflow_plan` until `ready` (give the solution and connections being built, so their agents, texts, rules and
-  operations count), then `write_workflow` into the solution's folder or `propose_workflow` as a draft in Test run.
+  operations count), then `write_workflow` into the solution's folder or `propose_workflow` as a draft: a new workflow in
+  Test run, one the installation has in Test run or Live as it is.
   Say on the steps that do a person's work how long it takes (`byHandMinutes`, `byHandRole`). On a `handleCase` step whose cases a person finishes by hand, say what that person does
   (`forPeople`, one sentence that starts with a verb): the Inbox shows it as what to do.
 - **A table of rules**: a plan of inputs (what each column looks at), outputs and rows; `check_rules` until `ready`,

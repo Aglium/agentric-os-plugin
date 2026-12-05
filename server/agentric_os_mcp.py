@@ -1391,12 +1391,13 @@ def write_workflow(a):
 
 
 @tool("propose_workflow",
-      "Propose a workflow made as a plan to the installation as a draft, in Test run (it records what it would do and "
-      "sends nothing), once check_workflow_plan finds nothing that stops it. The installation checks it again; a "
-      "person applies it under Changes. Going Live is its own later change. A workflow of a new solution, whose agents, "
-      "texts or rules are new too, goes with propose_solution.",
+      "Propose a workflow made as a plan to the installation as a draft, once check_workflow_plan finds nothing that "
+      "stops it. A new workflow comes in Test run (it records what it would do and sends nothing) and going Live is its "
+      "own later change; a workflow the installation has keeps Test run or Live, and the events that open its cases "
+      "unless startOn is given. The installation checks it again; a person applies it under Changes. A workflow of a "
+      "new solution, whose agents, texts or rules are new too, goes with propose_solution.",
       dict(plan=PLAN, note=dict(S, description="why, in words the person who applies it will read"),
-           startOn={"type": "array", "items": S, "description": "the types of event that open a case of it"},
+           startOn={"type": "array", "items": S, "description": "the types of event that open a case of it; left out, a workflow the installation has keeps its own"},
            startWhen=dict(S, description="an expression an event must also meet"),
            policy=dict(S, description="the table of rules that judges its commands"),
            tags={"type": "array", "items": S}),
@@ -1408,8 +1409,17 @@ def propose_workflow(a):
         return schema_said(report.answer(said="Not proposed: fix the problems first."))
     xml = build_workflow.bpmn(SCHEMA, a["plan"])
     looked = call("POST", "/api/case-types/validate", {"processKey": a["plan"]["key"], "bpmnXml": xml})
-    payload = {"name": a["plan"]["name"], "processKey": a["plan"]["key"], "bpmnXml": xml, "shadow": True,
-               "startOn": a.get("startOn") or []}
+    payload = {"name": a["plan"]["name"], "processKey": a["plan"]["key"], "bpmnXml": xml}
+    # a new workflow starts in Test run with the events it is given; one the installation has keeps Test run or Live,
+    # and the events that open its cases, as they are unless they are given
+    try:
+        here = any(w.get("key") == a["plan"]["key"] for w in call("GET", "/api/case-types"))
+    except Refused:
+        here = False
+    if not here:
+        payload["shadow"] = True
+    if a.get("startOn") is not None or not here:
+        payload["startOn"] = a.get("startOn") or []
     for said, key in (("startWhen", "startWhen"), ("policy", "policyDecisionKey"), ("tags", "tags")):
         if a.get(said):
             payload[key] = a[said]
