@@ -176,9 +176,81 @@ class ConnectionPrograms(unittest.TestCase):
         self.assertIn("did not come up", said)
         self.assertIn("revert_change", said)
 
+    def test_a_connection_that_serves_pages_says_where_they_are(self):
+        program = {"ours": True, "state": "running", "changed": False, "served": {"path": "/connections/portal/", "port": 4703}}
+        with mock.patch.dict(os.environ, {"AGENTRIC_OS_URL": "https://ops.example.com", "AGENTRIC_OS_TOKEN": "aos_" + "x" * 20}):
+            answer = self.answers(program)
+        self.assertEqual("Its pages and webhooks are at https://ops.example.com/connections/portal/.", answer["pagesAt"])
+        self.assertNotIn("4703", json.dumps(answer))
+
+    def test_pages_of_a_stopped_program_are_there_once_it_runs(self):
+        program = {"ours": True, "state": "stopped", "changed": True, "served": {"path": "/connections/portal/", "port": None}}
+        with mock.patch.dict(os.environ, {"AGENTRIC_OS_URL": "https://ops.example.com", "AGENTRIC_OS_TOKEN": "aos_" + "x" * 20}):
+            self.assertIn("once its program runs", self.answers(program)["pagesAt"])
+
+    def test_a_connection_that_serves_no_pages_says_nothing_of_them(self):
+        self.assertNotIn("pagesAt", self.answers({"ours": True, "state": "running", "changed": False, "served": None}))
+
     def test_a_change_of_something_else_is_answered_as_before(self):
         with mock.patch.object(server, "call", return_value={"id": "c2", "kind": "text", "target": "t", "status": "APPLIED"}):
             self.assertNotIn("program", server.apply_change({"id": "c2"}))
+
+
+class CasesOfASubject(unittest.TestCase):
+    """The cases of one subject are asked for by its type and id, as they are."""
+
+    def test_the_subject_is_passed_on_exactly(self):
+        with mock.patch.object(server, "call", return_value=[]) as call:
+            server.list_cases({"subjectType": "company", "subjectId": "ann/r-1"})
+        method, path = call.call_args[0][:2]
+        query = call.call_args[1]["query"]
+        self.assertEqual(("GET", "/api/cases"), (method, path))
+        self.assertEqual(("company", "ann/r-1"), (query["subjectType"], query["subjectId"]))
+
+    def test_a_slash_in_an_id_is_sent_encoded(self):
+        sent = {}
+
+        def urlopen(request, timeout=None):
+            sent["url"] = request.full_url
+            raise server.urllib.error.URLError("not here")
+        with mock.patch.dict(os.environ, {"AGENTRIC_OS_URL": "https://ops.example.com", "AGENTRIC_OS_TOKEN": "aos_" + "x" * 20}), \
+                mock.patch.object(server.urllib.request, "urlopen", side_effect=urlopen):
+            with self.assertRaises(server.Refused):
+                server.list_cases({"subjectId": "ann/r-1"})
+        self.assertIn("subjectId=ann%2Fr-1", sent["url"])
+        self.assertNotIn("subjectType", sent["url"])
+
+
+class CalculationWritten(unittest.TestCase):
+    """A calculation with a line of words is checked and written without an installation."""
+
+    CALCULATION = {"name": "Worth", "lines": [
+        {"key": "company", "name": "Company", "given": True, "type": "text", "example": "Example Ltd"},
+        {"key": "profit", "name": "Profit", "given": True, "type": "money", "example": 100},
+        {"key": "worth", "name": "Worth", "type": "money", "formula": "profit * 8"}]}
+
+    def setUp(self):
+        # the schema the plugin carries: no installation is asked
+        patcher = mock.patch.object(server, "SCHEMA", server.schema_files.Schema())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_it_is_written_into_the_solution_folder(self):
+        with tempfile.TemporaryDirectory() as folder:
+            answer = server.write_calculation({"key": "worth", "calculation": self.CALCULATION, "folder": folder})
+            self.assertTrue(answer["ready"], answer)
+            self.assertEqual({"calculations": [{"key": "worth", "file": "calculations/worth.yaml", "name": "Worth"}]},
+                             answer["forSolutionYaml"])
+            with open(os.path.join(folder, "calculations", "worth.yaml"), encoding="utf-8") as f:
+                self.assertIn("type: text", f.read())
+
+    def test_nothing_is_written_while_it_has_problems(self):
+        wrong = json.loads(json.dumps(self.CALCULATION))
+        wrong["lines"][0]["given"] = False
+        with tempfile.TemporaryDirectory() as folder:
+            answer = server.write_calculation({"key": "worth", "calculation": wrong, "folder": folder})
+            self.assertFalse(answer["ready"])
+            self.assertEqual([], os.listdir(folder))
 
 
 class SolutionProposed(unittest.TestCase):

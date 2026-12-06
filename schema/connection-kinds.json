@@ -86,7 +86,7 @@
   {
     "key": "documents",
     "label": "A reader of documents",
-    "gives": "files given to a case are read page by page, and agents and steps find what is in them, with the page it is on",
+    "gives": "files given to a case are read page by page, and agents and steps find what is in them, with the page it is on; a reader may also compose a document for the case from a template made in PowerPoint or Word (documents.compose)",
     "needs": [
       "documents.add",
       "documents.search",
@@ -95,7 +95,8 @@
     ],
     "may": [
       "documents.file",
-      "documents.forget"
+      "documents.forget",
+      "documents.compose"
     ],
     "tells": [],
     "example": "the documents connection that comes with the platform"

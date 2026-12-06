@@ -75,6 +75,11 @@
       "items": {"type": "string", "pattern": "^[^:\\s]+:[^:\\s]+:[^:\\s]+$"},
       "description": "Libraries no route names but the routes need, such as a database driver, as group:artifact:version. Prefer what the platform carries (runner.json); anything else is fetched once when the connection is first started."
     },
+    "serves": {
+      "type": "string",
+      "enum": ["http"],
+      "description": "http: the connection answers requests that come from outside the installation, such as pages people open or webhooks another system calls. Its program is started with a web server on a port the installation gives it, and is reached at /connections/<connector>/ of the installation's address: a route that starts at platform-http:/<path> answers <installation address>/connections/<connector>/<path>, and is told that prefix in the header X-Forwarded-Prefix, to write its links with. Leave it out for a connection that only calls its system and tells events."
+    },
     "components": {
       "type": "array",
       "items": {"type": "string"},

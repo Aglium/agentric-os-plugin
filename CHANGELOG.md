@@ -5,6 +5,10 @@ does adds a line under Unreleased in the same commit (see AGENTS.md).
 
 ## Unreleased
 
+- A connection may serve pages and webhooks (`serves: http`): `check_connection` refuses a route that starts at `platform-http:` without it, warns when one says it and no route answers, and says where it is reached (`/connections/<name>/` of the installation's address); `apply_change` of such a connection says where its pages are (`pagesAt`). The schema's copy is synced: an event or an operation's answer may bring files for the case, a paid call says its cost (`usage.costUsd`), a reader of documents may compose a .pptx or .docx from a template (`documents.compose`), and the connections' program has the helpers `documentComposer`, `workbook` and `webPage`. **Needs:** a core that serves connections' pages (`agentric-os`).
+- A calculation may have a line of words (`type: text`), such as a company's name. New tools `check_calculation` and `write_calculation` check a calculation written line by line and write it into a solution's folder, as the installation will check it; `check_solution` refuses a calculation file that is neither lines (.yaml) nor an Excel model (.xlsx), and `read_calculation_workbook` says that a cell holding words a case gives becomes such a line. **Needs:** a core with lines of words (`agentric-os`).
+- `list_cases` takes `subjectType` and `subjectId`: the cases of one subject, open and finished alike, matched exactly. **Needs:** a core that finds cases by subject (`agentric-os`).
+
 ## 0.2.3 — 2026-12-05
 
 - The schema's copy no longer names a Calendly helper among those of the platform's connections: Calendly is reached by plain routes, which a connection the plugin builds can do too.

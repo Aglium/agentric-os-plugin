@@ -74,6 +74,9 @@ def check(schema, folder, solution, known=None):
         exists(text["file"], "texts[%d]" % i)
     calculations = set(known.get("calculations") or set()) | {c["key"] for c in solution.get("calculations") or []}
     for i, calculation in enumerate(solution.get("calculations") or []):
+        if not re.search(r"\.(ya?ml|xlsx)$", str(calculation["file"]), re.I):
+            report.problem("calculations[%d]" % i, "names %s: a calculation is a file written line by line (.yaml, "
+                                                   "write_calculation) or the business's own Excel model (.xlsx)" % calculation["file"])
         exists(calculation["file"], "calculations[%d]" % i)
     agents = set(known.get("agents") or set()) | {a["key"] for a in solution.get("agents") or []}
     connections = known.get("connections")

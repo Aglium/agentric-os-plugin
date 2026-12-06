@@ -12,6 +12,7 @@ import unittest
 import xml.etree.ElementTree as ElementTree
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import build_calculation  # noqa: E402
 import build_connection  # noqa: E402
 import build_rules  # noqa: E402
 import build_solution  # noqa: E402
@@ -151,6 +152,99 @@ class Connection(unittest.TestCase):
         self.assertEqual("", self.problems(DESCRIPTION, routes))
 
 
+    def page_routes(self, path="/orders"):
+        routes = copy.deepcopy(ROUTES)
+        routes.append({"route": {"id": "orders.page", "from": {"uri": "platform-http:" + path, "steps": [
+            {"setBody": {"id": "orders.page.body", "simple": "<a href=\"${header.X-Forwarded-Prefix}/orders\">Orders</a>"}}]}}})
+        return routes
+
+    def test_a_page_of_a_connection_that_serves_http_is_ready_and_says_where_it_is(self):
+        report = build_connection.check(SCHEMA, dict(DESCRIPTION, serves="http"), self.page_routes())
+        self.assertEqual([], report.problems, report.problems)
+        self.assertIn("/connections/orders/", json.dumps(report.warnings))
+        self.assertIn("serves: http", build_connection.files(dict(DESCRIPTION, serves="http"), ROUTES)["connector.yaml"])
+
+    def test_a_page_of_a_connection_that_does_not_say_it_serves_http(self):
+        said = self.problems(DESCRIPTION, self.page_routes())
+        self.assertIn("does not say serves: http", said)
+        self.assertIn("/connections/orders/orders", said)
+
+    def test_serving_http_with_no_route_that_answers(self):
+        warned = json.dumps(build_connection.check(SCHEMA, dict(DESCRIPTION, serves="http"), ROUTES).warnings)
+        self.assertIn("no route starts at platform-http", warned)
+
+    def test_a_page_that_names_the_prefix_the_installation_adds(self):
+        warned = json.dumps(build_connection.check(SCHEMA, dict(DESCRIPTION, serves="http"), self.page_routes("/connections/orders/x")).warnings)
+        self.assertIn("adds /connections/orders/ itself", warned)
+
+    def test_serving_anything_but_http_is_refused_by_the_schema(self):
+        self.assertIn("serves", json.dumps(build_connection.check(SCHEMA, dict(DESCRIPTION, serves="ftp"), ROUTES).problems))
+
+    def test_the_helpers_of_the_program_are_used_without_a_warning(self):
+        routes = copy.deepcopy(ROUTES)
+        routes[0]["route"]["from"]["steps"] += [
+            {"bean": {"id": "orders.get.compose", "ref": "documentComposer", "method": "compose(${body})"}},
+            {"bean": {"id": "orders.get.rows", "ref": "workbook", "method": "rows(${body}, ${exchangeProperty.sheet})"}},
+            {"bean": {"id": "orders.get.page", "ref": "webPage", "method": "read(${body}, ${header.Content-Type})"}}]
+        warned = json.dumps(build_connection.check(SCHEMA, DESCRIPTION, routes).warnings)
+        for helper in ("documentComposer", "workbook", "webPage"):
+            self.assertNotIn(helper, warned)
+
+    def test_a_reader_of_documents_may_compose(self):
+        kinds = {k["key"]: k for k in SCHEMA.file("connection-kinds.json")}
+        self.assertIn("documents.compose", kinds["documents"]["may"])
+
+    def test_an_answer_may_bring_files_and_say_what_the_call_cost(self):
+        contract = SCHEMA.file("connector-contract.json")
+        self.assertIn("costUsd", contract["usage"]["shape"]["usage"])
+        self.assertEqual({"name", "contentType", "content", "url"}, set(contract["files"]["shape"]["files"][0]))
+
+
+CALCULATION = {
+    "name": "What a company is worth",
+    "lines": [
+        {"key": "company", "name": "Company", "given": True, "type": "text", "example": "Example Ltd"},
+        {"key": "profit", "name": "Profit", "given": True, "type": "money", "example": 100},
+        {"key": "multiple", "name": "Multiple", "given": True, "type": "times", "example": 8},
+        {"key": "worth", "name": "Worth", "type": "money", "formula": "profit * multiple"},
+    ],
+}
+
+
+class Calculation(unittest.TestCase):
+    def problems(self, calculation):
+        return " / ".join(p["what"] for p in build_calculation.check(SCHEMA, calculation).problems)
+
+    def test_a_calculation_with_a_line_of_words_is_ready(self):
+        self.assertEqual("", self.problems(CALCULATION))
+        self.assertIn("type: text", build_calculation.calculation_yaml(CALCULATION))
+
+    def test_a_line_of_words_is_given_with_one_value(self):
+        for change in ({"given": False, "formula": "profit"}, {"columns": True}, {"check": True}, {"assumption": True}):
+            calculation = copy.deepcopy(CALCULATION)
+            calculation["columns"] = [{"key": 2025}]
+            calculation["lines"][0].update(change)
+            self.assertIn("holds words", self.problems(calculation), change)
+
+    def test_a_type_the_schema_does_not_know(self):
+        calculation = copy.deepcopy(CALCULATION)
+        calculation["lines"][0]["type"] = "words"
+        self.assertIn("lines[0]", json.dumps(build_calculation.check(SCHEMA, calculation).problems))
+
+    def test_lines_named_twice_and_nothing_worked_out(self):
+        calculation = copy.deepcopy(CALCULATION)
+        calculation["lines"][3] = dict(calculation["lines"][2])
+        said = self.problems(calculation)
+        self.assertIn("Two lines are called multiple", said)
+        self.assertIn("No line is worked out", said)
+
+    def test_a_line_of_a_model_names_its_cell(self):
+        calculation = {"name": "Model", "workbook": "model.xlsx",
+                       "lines": [{"key": "company", "name": "Company", "given": True, "type": "text", "cell": "Inputs!C3"},
+                                 {"key": "worth", "name": "Worth", "type": "money"}]}
+        self.assertIn("names no cell", self.problems(calculation))
+
+
 PLAN = {
     "key": "orderThanks", "name": "Thank a customer for a paid order", "start": "read",
     "steps": [
@@ -170,6 +264,12 @@ PLAN = {
 
 
 class Workflow(unittest.TestCase):
+    def test_files_an_event_or_a_connection_brought_are_read_by_the_workflow(self):
+        plan = copy.deepcopy(PLAN)
+        plan["steps"][0]["fields"]["arg.report"] = "${event.files[0].id}"
+        plan["steps"][2]["fields"]["input.file"] = "${order.files[0].id}"
+        self.assertEqual([], build_workflow.check(SCHEMA, plan).problems)
+
     def test_a_well_made_plan_becomes_one_process(self):
         report = build_workflow.check(SCHEMA, PLAN)
         self.assertEqual([], report.problems, report.problems)
@@ -336,6 +436,16 @@ class Solution(unittest.TestCase):
             wrong["caseTypes"][0]["processKey"] = "orderThank"
             problems = json.dumps(build_solution.check(SCHEMA, folder, wrong, known).problems, ensure_ascii=False)
             self.assertIn("outcomes[1]", problems)
+
+    def test_a_calculation_of_a_solution_is_a_file_of_lines_or_a_model(self):
+        with tempfile.TemporaryDirectory() as folder:
+            os.makedirs(os.path.join(folder, "calculations"))
+            with open(os.path.join(folder, "calculations", "worth.yaml"), "w") as f:
+                f.write(build_calculation.calculation_yaml(CALCULATION))
+            solution = {"solution": "worth", "calculations": [{"key": "worth", "file": "calculations/worth.yaml"}]}
+            self.assertEqual([], build_solution.check(SCHEMA, folder, solution, {}).problems)
+            solution["calculations"][0]["file"] = "calculations/worth.txt"
+            self.assertIn("written line by line", json.dumps(build_solution.check(SCHEMA, folder, solution, {}).problems))
 
 
 if __name__ == "__main__":

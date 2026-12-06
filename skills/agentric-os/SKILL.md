@@ -13,12 +13,12 @@ is made of the same few general parts, and you change them through the `agentric
 | Workflow | A process (BPMN) built from blocks: read from a system, ask rules, ask an agent, write a text, act, hand to a person | `list_workflows`, `get_workflow`, `list_blocks`, `check_workflow` |
 | Rules | Tables (DMN) workflows ask; a workflow's policy table decides which actions need a person's approval | `list_rules`, `get_rules` |
 | Texts | A shared library; a workflow names the texts it writes from | `list_texts`, `get_text` |
-| Calculations | Numbers worked out by formulas line by line, or by the business's own Excel model, never by AI; a step works one out, and a person may check its values first | `list_calculations`, `get_calculation`, `try_calculation`, `try_calculation_on_past_cases` (before proposing a change of one); an Excel model the business already has is not written again: `read_calculation_workbook` proposes its lines (costs money), then `propose_change` with `workbookPath`; a case's lines with `explain_value` |
+| Calculations | Numbers worked out by formulas line by line, or by the business's own Excel model, never by AI; a step works one out, and a person may check its values first | `list_calculations`, `get_calculation`, `try_calculation`, `try_calculation_on_past_cases` (before proposing a change of one); one written line by line is checked with `check_calculation` and written into a solution with `write_calculation`; an Excel model the business already has is not written again: `read_calculation_workbook` proposes its lines (costs money), then `propose_change` with `workbookPath`; a case's lines with `explain_value` |
 | Agents | AI profiles: instructions, the reads they may use, the actions they may propose, whether they give values with quotes and how that went | `list_agents`, `get_agent_claims` |
 | Connections | Connected systems with their events and operations | `list_connections` |
 | Knowledge | Places where the business keeps what it knows | `list_knowledge`, `search_knowledge` |
 | Prices and rates | Model prices and what an hour of each role costs | `get_prices` |
-| Cases | Runs of workflows, and the ways out of one that stopped or will not go on | `list_cases`, `get_case`, `list_approvals`, `list_questions`, `answer_question`, `retry_case`, `take_over_case`, `close_case` |
+| Cases | Runs of workflows, and the ways out of one that stopped or will not go on | `list_cases` (with `subjectType` and `subjectId`: the cases of one subject, open and finished, matched exactly), `get_case`, `list_approvals`, `list_questions`, `answer_question`, `retry_case`, `take_over_case`, `close_case` |
 | Files of a case | Reports, scans and books of figures given to a case, read page by page; found in and quoted by page as its agents do, with what reading and finding cost | `list_case_files`, `search_case_files`, `read_case_file_page`, `give_case_file`, `read_case_file_again`, `remove_case_file` |
 | New workflows | Made from a description | `draft_workflow_from_description`, `get_workflow_launch`, `try_workflow_draft`, `set_workflow_draft_senders` |
 | Examples and exams | Cases with a known right answer, and changes tried on them before they are applied | `list_examples`, `case_examples`, `add_example`, `mark_reference_example`, `remove_example`, `run_exam`, `get_exam`, `stop_exam` |
@@ -164,6 +164,17 @@ installation is reached (then the installation checks again when a draft is prop
   `propose_connection` as a draft. Settings are named `{{key}}` and listed under configuration, never written in.
   After it is applied, a person enters its settings and starts its program on the connection's page the first
   time; later changes of its files start a running program again by themselves (`program` in apply_change's answer).
+  A connection that answers requests from outside (pages people open, webhooks another system calls) says
+  `serves: http`: its routes start at `platform-http:/<path>` and are reached at
+  `<installation address>/connections/<name>/<path>` (`pagesAt` in apply_change's answer). Write a page's links
+  relative, or with the prefix the header `X-Forwarded-Prefix` gives; ids with a slash go in the query, not the path;
+  uploads are multipart or `application/octet-stream`, not a web form. A route without `serves: http` that starts
+  at `platform-http:` is refused by the check. An event or an operation's answer may bring files (`files`: each
+  `{name, contentType, content}` in Base64 or `{name, url}` on the internet): each becomes a file of the case, and
+  the workflow reads it as `${event.files[0].id}` or `${<result>.files[0].id}`. A call paid by itself says its cost
+  as `usage.costUsd`. The program's helpers (`connection_contract`) compose a .pptx or .docx from a template
+  (`documentComposer`; a reader of documents offers it as `documents.compose`), read a sheet of an Excel book as rows
+  (`workbook`) and the text of a web page (`webPage`).
 - **A workflow**: `workflow_parts` (the blocks, their fields and how they end; what else a workflow may contain), then a
   plan: steps that are blocks, choices, values worked out, approvals and ends, with `next`, `onError` and timers.
   `check_workflow_plan` until `ready` (give the solution and connections being built, so their agents, texts, rules and
@@ -171,10 +182,14 @@ installation is reached (then the installation checks again when a draft is prop
   Test run, one the installation has in Test run or Live as it is.
   Say on the steps that do a person's work how long it takes (`byHandMinutes`, `byHandRole`). On a `handleCase` step whose cases a person finishes by hand, say what that person does
   (`forPeople`, one sentence that starts with a verb): the Inbox shows it as what to do.
+- **A calculation** written line by line: its lines as data shaped like calculation.schema.json; `check_calculation`
+  until `ready`, then `write_calculation` into the solution's folder, or `propose_change` kind calculation. A line of
+  words (a company's name, a country, a ticker) is `type: text`: given by the step, one value, never a check or an
+  assumption; a workflow reads it back as words.
 - **A table of rules**: a plan of inputs (what each column looks at), outputs and rows; `check_rules` until `ready`,
   then `write_rules` into the solution's folder or `propose_rules`. A workflow's policy is such a table (`policy:
   true`) answering `verdict` (AUTO, NEEDS_APPROVAL or DENY) with a row for every command the workflow can send.
-- **A solution**: its folder holds solution.yaml, workflows/, rules/ (DMN), texts/. Write the workflows with
+- **A solution**: its folder holds solution.yaml, workflows/, rules/ (DMN), texts/, calculations/. Write the workflows with
   `write_workflow`, its rules with `write_rules`, then `check_solution` and `write_solution`, and `propose_solution` to send
   it all as drafts, in the order they are to be applied. New workflows start in Test run (`shadow: true`); one the
   installation has keeps Test run or Live as it is. What the installation has exactly so already gets no draft and is

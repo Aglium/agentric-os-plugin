@@ -64,18 +64,35 @@
     "pushed": {
       "to": "direct:agentricos.events.publish",
       "property": "eventSource: the name of the source, declared without an operation",
-      "webhook": "A webhook is a platform-http: route; check the sender's signature with bean: hmac"
+      "webhook": "A webhook is a platform-http: route of a connection that says serves: http, called at <installation address>/connections/<connector>/<path>; check the sender's signature with bean: hmac"
     }
   },
   "usage": {
-    "rule": "An answer a model helped make says so, so the core can price it",
+    "rule": "An answer a model helped make says so, so the core can price it by the model's tokens. An answer of a call paid for by itself (a search paid by the query, a service paid by what it returns) says what that call cost in dollars, as costUsd: the call is kept with that cost in place of the price of its kind, and counts in the case's cost and on the connection's line of what was spent. costUsd is what the call itself cost, without a model named beside it. An answer that says nothing of its cost takes the price of its kind",
     "shape": {
       "usage": {
         "model": "the model's name",
         "inputTokens": 0,
-        "outputTokens": 0
+        "outputTokens": 0,
+        "costUsd": 0.0025
       }
     }
+  },
+  "files": {
+    "rule": "An event, and the answer of an operation, may bring files with it: a report, a scan, a recording. Each becomes a file of the case it reaches, read by the connection that reads documents just as a file a person gives. Give a file either whole, as Base64, or as a link the core fetches once; never both. A file is at most as large as a person may give one (100 MB unless the installation says otherwise), held while it comes; one larger, empty or unfetchable is not kept, and the case's history says why in words. A link must be an address on the internet: one of the installation's machine, of the network it stands in, of a link (169.254.x, fe80::) or of a cloud's service of a machine's details is refused, at every redirect too (five at most), unless a developer's stand allows them; a connection that holds a file inside such a network sends the file itself. The whole download has 5 minutes unless the installation says otherwise.",
+    "field": "files, beside the event's other fields (not inside payload), or at the top of an operation's answer",
+    "shape": {
+      "files": [
+        {
+          "name": "what the file is called, with its extension, such as report-2025.pdf",
+          "contentType": "its media type, such as application/pdf; optional",
+          "content": "the file in Base64; or",
+          "url": "an http or https address on the internet the core fetches it from, without signing in"
+        }
+      ]
+    },
+    "event": "An event's files go to every case the event opens or reaches. The workflow's event holds them in place of what came, each as {id, name, contentType, size}, or {name, problem} when it was not kept.",
+    "answer": "Files of an operation called by a step are kept with the step's case. The step's result holds them in place of what came, each as {id, name, contentType, size}, or {name, problem} when it was not kept; never the Base64."
   },
   "helpers": [
     {
@@ -91,6 +108,30 @@
       "in": "exchange properties googleKey (the whole key file Google gave for the service account, from a setting) and googleAudience (whom the token is for, such as the proxy's OAuth client id)",
       "out": "header Authorization: Bearer <Google ID token>; a token is kept until a minute before it runs out, and googleKey leaves the exchange",
       "refuses": "REJECTED when the key or the audience is missing or Google refuses the account; UNAVAILABLE when Google cannot be reached"
+    },
+    {
+      "bean": "documentComposer",
+      "method": "compose(${body})",
+      "for": "composing a PowerPoint presentation (.pptx) or a Word document (.docx) from a template made in PowerPoint or Word and values: {{name}} in any text of the template (slides, tables, notes, layouts and master; the text, tables, headers, footers and notes of a Word document) takes a value, even when an editor cut it over several runs, in the look of the run it starts in; everything with no {{...}} is kept as it is",
+      "in": "body: {template (Base64, or a data: address) or templateUrl, one of the two (a .pptx or .docx, or a .potx or .dotx template, which gives a document), name? (document.pptx or document.docx when not given; the extension is added when missing), values? (an object; nested values are named by their path, {{company.name}}; a list of objects repeats what names a field of its items, {{actions.what}}: a slide with its notes, a table row, a Word paragraph, or in Word the paragraphs and tables between paragraphs saying only {{#actions}} and {{/actions}}, where {{actions}} is an item of a list of plain values, not repeated inside another such part; a list with no items leaves the part out; a value is written as given: line breaks break the line, braces stay braces and are never filled), tables? ({name: [[cell, ...], ...]} or {name: {rows: [[...]], headingRows?: 1}}: a table named in the template, on a slide in the Selection Pane, in Word by the title of its alt text, gets these rows under its heading rows, each a copy of a row of the template in its look; every table carrying the name, and a table left with no rows goes), whenMissing? (refuse, the default, or blank)}",
+      "out": "body: {name, contentType, content (Base64), size, missing? (each place no value was given for and where, emptied: only with whenMissing blank), problem? (the same in one sentence)}; name, contentType and content are what an operation's answer gives as one of its files",
+      "refuses": "REJECTED when a place has no value (each named with where it is), unless whenMissing is blank, and when a place is in a part that is not filled (a chart, SmartArt, a comment, the file's properties; named the same way, and with whenMissing blank left as it is); when a {{#name}} part names a single value or holds another such part, or the template has macros; when the template is not a .pptx or .docx, a table named is not in it, a row has more values than its table has columns, or one slide, row or paragraph names fields of two lists; UNAVAILABLE when templateUrl cannot be reached"
+    },
+    {
+      "bean": "workbook",
+      "method": "rows(${body}, <options>)",
+      "for": "reading one sheet of an Excel book (.xlsx or .xls), such as a table a website publishes as a file, as rows of cells as a person reads them",
+      "in": "file: the body as a web call gave it (bytes or a stream) or the book in Base64 (a data: address too), up to 100 MB; options: the name of the sheet (the case of its letters and spaces around it do not count; the first sheet when null or empty), e.g. ${exchangeProperty.sheet}, or an object {sheet?, headerRow? (the number of the row naming the columns, counted from 1 as Excel shows it: the rows before it are left out, the rows after it come as objects by those names; a column with no name is 'column N', a name said twice gets its column's number), skipBlank? (true when not said: rows with no value are left out), values? (typed, the default, or text: every cell as Excel shows it)}",
+      "out": "body: {sheet, sheets (the names of all the book's sheets), rows (each a list of its cells up to its last one with a value, or an object by column names with headerRow), columns? (with headerRow), cut? (true when the sheet had more than 100000 rows and only those are given)}; a cell is a number (a whole number as one), a date as yyyy-mm-dd (with the time when it has one), text, true or false, or null when empty or an error such as #N/A; a formula gives the value kept in the file",
+      "refuses": "NOT_FOUND when the book has no sheet of that name (the message names the ones it has); REJECTED when the file is no Excel book or is damaged, is locked with a password, is larger than 100 MB, or the sheet has no header row of that number"
+    },
+    {
+      "bean": "webPage",
+      "method": "read(${body}, ${header.Content-Type})",
+      "for": "turning a web page a route fetched into the text a person reads on it, for an agent or a search to read: its title and the text of its main part, without scripts, styles, menus, headers, footers and what is hidden",
+      "in": "page: the body as a web call gave it (bytes or a stream) or its text, up to 20 MB; contentType: the type it came with, for its character set (the page's own meta tag when it says none; may be null)",
+      "out": "body: {title (null when the page has none), text}; the main part is what the page marks so (main, or its longest article), else its body; headings, paragraphs and list items ('- ') each start a line, a table's cells are kept apart by tabs and its rows by lines; a plain text is given as it is, tidied",
+      "refuses": "REJECTED when the type is neither HTML nor text (a PDF, a picture) or the page is larger than 20 MB"
     }
   ],
   "platformHelpers": "The program also carries helpers of the connections the platform comes with (mailbox, notes, records, documents, googleCalendar). They belong to those connections and may change with them: a new connection does not build on them.",

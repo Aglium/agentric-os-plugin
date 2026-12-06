@@ -422,7 +422,9 @@ def try_calculation(a):
       "its numbers. No AI is asked there and nothing is paid. Answers {name, description, columns, lines (each with its "
       "cell), problems, warnings, note}; nothing is kept. Read the model yourself to give the lines the names the business "
       "uses, mark assumptions and checks, set columns for a model by periods, and keep the keys a calculation's workflows "
-      "already give; then propose_change kind calculation with the lines as payload and workbookPath, the same file. "
+      "already give. A cell the model holds words in (a company's name, a country, a ticker) that a case gives is a line "
+      "of type text: given, one value, neither a check nor an assumption. Check the lines with check_calculation; then "
+      "propose_change kind calculation with the lines as payload and workbookPath, the same file. "
       "Needs the right to propose changes.",
       {"path": dict(S, description="the model's path on this computer")}, ["path"], read_only=False)
 def read_calculation_workbook(a):
@@ -490,12 +492,17 @@ def search_knowledge(a):
                 {"query": a["query"], "limit": a.get("limit", 5)})
 
 
-@tool("list_cases", "Cases (runs of workflows), newest first.",
+@tool("list_cases", "Cases (runs of workflows), newest first. With subjectType and subjectId: the cases of one subject "
+      "(an order, a company, a claim), open and finished alike, matched exactly as the event that opened them said it.",
       {"status": dict(S, description="e.g. STUCK, ESCALATED, AWAITING_APPROVAL, RESOLVED"),
-       "attention": dict(B, description="only those waiting for a person"), "limit": I})
+       "attention": dict(B, description="only those waiting for a person"),
+       "subjectType": dict(S, description="only the cases of a subject of this type, exactly as said, such as order"),
+       "subjectId": dict(S, description="only the cases of the subject with exactly this id; it may hold slashes"),
+       "limit": I})
 def list_cases(a):
     return call("GET", "/api/cases", query={"status": a.get("status"),
                                             "attention": str(a["attention"]).lower() if "attention" in a else None,
+                                            "subjectType": a.get("subjectType"), "subjectId": a.get("subjectId"),
                                             "limit": a.get("limit", 20)})
 
 
@@ -985,7 +992,10 @@ def apply_change(a):
     if isinstance(applied, dict) and applied.get("kind") == "connection" and applied.get("status") == "APPLIED" \
             and not applied.get("removes"):
         try:
-            applied["program"] = program_after_change(call("GET", "/api/connectors/%s/program" % quote(applied["target"])))
+            program = call("GET", "/api/connectors/%s/program" % quote(applied["target"]))
+            applied["program"] = program_after_change(program)
+            if pages_at(program):
+                applied["pagesAt"] = pages_at(program)
         except Refused as refused:
             applied["program"] = "What became of the connection's program could not be read: %s" % refused
     if isinstance(applied, dict) and applied.get("kind") == "workflow" and applied.get("status") == "APPLIED":
@@ -1008,6 +1018,22 @@ def older_said(older):
     if gone:
         said += " %d wait%s at a step the current version no longer has and may never go on." % (gone, "s" if gone == 1 else "")
     return said + " restart_older_cases starts them again on the current version, with a reason."
+
+
+def pages_at(p):
+    """Where people reach the pages and webhooks of a connection that serves them (served of its program), in words; None
+    for one that does not."""
+    served = p.get("served") if isinstance(p, dict) else None
+    if not isinstance(served, dict) or not served.get("path"):
+        return None
+    try:
+        base = where_and_token()[0]
+    except Refused:
+        base = "the installation's address"
+    said = "Its pages and webhooks are at %s%s" % (base, served["path"])
+    if p.get("state") in ("running", "silent"):
+        return said + "."
+    return said + ", once its program runs."
 
 
 def program_after_change(p):
@@ -1213,6 +1239,7 @@ def read_api(a):
 # say: agentric-os-schema), the installation's own when it is reached, else the copy carried in schema/. Files are
 # written only from what passed; the installation checks once more when a draft is proposed.
 
+import build_calculation  # noqa: E402
 import build_connection  # noqa: E402
 import build_rules  # noqa: E402
 import build_solution  # noqa: E402
@@ -1555,6 +1582,43 @@ def propose_rules(a):
     return schema_said(report.answer(draft=draft))
 
 
+CALCULATION = {"type": "object", "description": "the calculation shaped like calculation.schema.json: {name, description, "
+               "workbook, columns: [{key, name, group, cell}], lines: [{key, name, given, type (money, share, times, "
+               "number, or text for a given line of words such as a name, a country or a ticker), formula, cell, note, "
+               "example, columns, groups, check, assumption}]}"}
+
+
+@tool("check_calculation",
+      "Check a calculation made line by line before it is written or proposed, as the installation will: every line "
+      "named once and by a name people know, a line of words (type text) given by the step with one value and neither "
+      "a check nor an assumption, a value per column only where there are columns, every line of a calculation worked "
+      "out by an Excel model at its cell. Formulas are worked out by the installation: try_calculation.",
+      {"calculation": CALCULATION}, ["calculation"])
+def check_calculation(a):
+    return schema_said(build_calculation.check(SCHEMA, a["calculation"]).answer())
+
+
+@tool("write_calculation",
+      "Write a calculation into a solution's folder as calculations/<key>.yaml, once check_calculation finds nothing "
+      "that stops it. Gives the entry to list under calculations in solution.yaml. It is proposed with propose_change "
+      "(kind calculation, the calculation as payload).",
+      {"key": dict(S, description="the calculation's key, the name workflows work it out by"), "calculation": CALCULATION,
+       "folder": dict(S, description="the solution's folder on this computer")}, ["key", "calculation", "folder"],
+      read_only=False)
+def write_calculation(a):
+    report = build_calculation.check(SCHEMA, a["calculation"])
+    if not re.match(r"^[A-Za-z][A-Za-z0-9_]*$", str(a.get("key") or "")):
+        report.problem("key", "The calculation needs a key of letters and digits starting with a letter, such as valuation")
+    if report.problems:
+        return schema_said(report.answer(written=[], said="Nothing was written: fix the problems first."))
+    name = "calculations/%s.yaml" % a["key"]
+    written = write_files(a["folder"], {name: build_calculation.calculation_yaml(a["calculation"])})
+    entry = {"key": a["key"], "file": name}
+    if a["calculation"].get("name"):
+        entry["name"] = a["calculation"]["name"]
+    return schema_said(report.answer(written=written, forSolutionYaml={"calculations": [entry]}))
+
+
 SOLUTION_ARGS = {
     "folder": dict(S, description="the solution's folder on this computer: solution.yaml goes there, the files it names are there"),
     "solution": {"type": "object", "description": "the solution shaped like solution.yaml (solution.schema.json)"},
@@ -1691,10 +1755,10 @@ def handle(message):
                 "serverInfo": {"name": "agentric-os", "version": VERSION},
                 "instructions": "Agentric OS installation. Look first (overview, list_*), then propose changes as "
                                 "drafts with a note saying why; check workflows with check_workflow before "
-                                "proposing; apply only on the user's explicit word. To build a connection, a workflow "
-                                "or a solution, never write its files by hand: read connection_contract or "
+                                "proposing; apply only on the user's explicit word. To build a connection, a workflow, "
+                                "a calculation or a solution, never write its files by hand: read connection_contract or "
                                 "workflow_parts, make it as data, check it (check_connection, check_workflow_plan, "
-                                "check_solution) until it is ready, then write or propose it. Show money where it matters: "
+                                "check_calculation, check_solution) until it is ready, then write or propose it. Show money where it matters: "
                                 "what a change costs, saves or earns."}
     if method == "ping":
         return {}

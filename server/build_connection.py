@@ -5,9 +5,9 @@ A connection is given as data: the description as an object shaped like connecto
 like Camel's YAML DSL. It is checked against the schema: the description's format and what holds it together, the
 routes against Camel's own YAML DSL schema and catalog (every address, every option), and both against the contract
 the routes keep with the platform (a route for every operation, settings named and never written in, refusals,
-events, no code in routes), and for what Camel itself would refuse when the routes start: a ! simple does not take in
-a condition, a }} or {{ that closes or opens no setting. What is wrong is said with where it is; YAML is written only
-from what passed.
+events, no code in routes, pages and webhooks only for a connection that serves them), and for what Camel itself would
+refuse when the routes start: a ! simple does not take in a condition, a }} or {{ that closes or opens no setting. What
+is wrong is said with where it is; YAML is written only from what passed.
 """
 import re
 
@@ -48,6 +48,12 @@ def check(schema, description, routes):
     for where, what in schema_check.problems(schema.file("connector.schema.json"), description):
         report.problem("description" + ("." + where if where else ""), what)
     _hold_together(schema, description, report)
+    if serves_pages(description):
+        report.warn("description.serves", "Once its program is started, people and other systems reach it at %s of the "
+                                          "installation's address: a route from platform-http:/<path> answers %s<path>, "
+                                          "and is told that prefix in the header X-Forwarded-Prefix, to write its links "
+                                          "with. Ids with a slash go in the query, not in the path"
+                    % (served_path(description), served_path(description)))
     if routes is None:
         report.warn("routes", "There are no routes: the connection's program has to come from elsewhere, and says itself what it offers")
         return report
@@ -58,6 +64,16 @@ def check(schema, description, routes):
         report.problem("routes" + where if where.startswith("[") else "routes." + where, what)
     _routes_keep_the_contract(schema, description, routes, report)
     return report
+
+
+def serves_pages(description):
+    """Whether the connection answers requests from outside the installation (serves: http)."""
+    return isinstance(description, dict) and description.get("serves") == "http"
+
+
+def served_path(description):
+    """Where a connection that serves pages is reached, at the installation's own address."""
+    return "/connections/%s/" % (description.get("connector") or "<connector>")
 
 
 def files(description, routes):
@@ -156,6 +172,7 @@ def _routes_keep_the_contract(schema, description, routes, report):
     components = {c["name"]: c for c in camel["components"]}
     answered, ids = {}, []
     publishes = []
+    pages = []
 
     def endpoint(uri, parameters, at, dynamic):
         if not isinstance(uri, str) or not uri:
@@ -286,6 +303,9 @@ def _routes_keep_the_contract(schema, description, routes, report):
             answered[taking] = at
             answered.setdefault(address, at)
             endpoint(uri, start.get("parameters"), at + ".from", False)
+            if address.split(":", 1)[0] == "platform-http":
+                pages.append(at)
+                _a_page(description, address, at + ".from", report)
             if address.startswith("direct:%s." % name) and address[len("direct:%s." % name):] not in promised:
                 report.warn(at, "starts at %s, which the description does not promise: only other routes reach it" % address)
         for j, s in enumerate(start.get("steps") or [] if isinstance(start, dict) else []):
@@ -296,6 +316,9 @@ def _routes_keep_the_contract(schema, description, routes, report):
             report.problem("routes", "The description promises “%s”, but no route carries it out. Add a route that starts with from: uri: direct:%s.%s" % (operation, name, operation))
     for i in set(x for x in ids if ids.count(x) > 1):
         report.problem("routes", "The id “%s” is used twice: ids say which step is which, keep each once" % i)
+    if serves_pages(description) and not pages:
+        report.warn("description.serves", "says the connection serves http, but no route starts at platform-http:/<path>, "
+                                          "so nothing answers at %s. Leave serves out, or add the route that answers" % served_path(description))
     if pushed and not publishes:
         report.problem("routes", "The source(s) %s send events themselves, but no route sends any to direct:agentricos.events.publish" % ", ".join(map(str, pushed)))
 
@@ -316,6 +339,19 @@ def _routes_keep_the_contract(schema, description, routes, report):
     for key in settings | optional:
         if not any(re.search(r"\{\{\??%s(:[^}]*)?\}\}" % re.escape(key), text) for _, text in _texts(routes, "")):
             report.warn("description", "The setting “%s” is listed, but no route uses it" % key)
+
+
+def _a_page(description, address, at, report):
+    """A route that answers requests from outside: only a connection that says serves: http has a web server."""
+    path = "/" + address.split(":", 1)[1].lstrip("/")
+    if not serves_pages(description):
+        report.problem(at, "starts at %s, but the description does not say serves: http, so the connection's program is "
+                           "started without a web server and nothing reaches the route. Add serves: http to the "
+                           "description: the route then answers %s%s of the installation's address"
+                           % (address, served_path(description), path.lstrip("/")))
+    elif path.startswith("/connections/"):
+        report.warn(at, "starts at %s: the installation adds %s itself, so this route answers %s%s. Start it at the path "
+                        "after the prefix" % (address, served_path(description), served_path(description), path.lstrip("/")))
 
 
 def _settings_said(text):

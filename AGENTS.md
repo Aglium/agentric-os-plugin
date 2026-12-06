@@ -17,7 +17,7 @@ installation decides what a token may do; the plugin only passes things on.
 | Where | What |
 |---|---|
 | `server/agentric_os_mcp.py` | The MCP server: tools over the installation's API |
-| `server/build_connection.py`, `build_workflow.py`, `build_rules.py`, `build_solution.py` | Building connections, workflows, tables of rules and solutions from the schema, and checking them |
+| `server/build_connection.py`, `build_workflow.py`, `build_rules.py`, `build_calculation.py`, `build_solution.py` | Building connections, workflows, tables of rules, calculations and solutions from the schema, and checking them |
 | `server/schema_files.py`, `schema_check.py`, `yaml_out.py` | The schema (the installation's, else `schema/`), checking against JSON Schema, writing YAML |
 | `schema/` | The schema the plugin carries, copied from `agentric-os-schema` by `ci/sync-schema.sh`; not edited here |
 | `server/test_agentric_os_mcp.py`, `server/test_building.py` | Its checks (standard library `unittest`) |
