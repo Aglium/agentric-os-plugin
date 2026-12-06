@@ -32,7 +32,7 @@
     "configuration": {
       "type": "array",
       "items": {"$ref": "#/$defs/settingKey"},
-      "description": "Settings the connection needs before it works, such as its address and key. They are entered by an administrator in the Control Center, never written into this file or the routes, and named in routes as {{key}}."
+      "description": "Settings the connection needs before it works, such as its address and key. They are entered by an administrator in the Control Center, never written into this file or the routes, and named in routes as {{key}}, anywhere, also in an address. Until every one is entered none of the routes runs: the connection announces what is missing, refuses calls in words, and a page it serves says it is not ready yet."
     },
     "optionalConfiguration": {
       "type": "array",

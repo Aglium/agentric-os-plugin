@@ -5,6 +5,8 @@ does adds a line under Unreleased in the same commit (see AGENTS.md).
 
 ## Unreleased
 
+- The schema the plugin carries says that a connection's required settings may be named anywhere in its routes, also in an address, and that none of its routes runs until every one is entered.
+
 ## 0.2.4 — 2026-12-06
 
 - A connection may serve pages and webhooks (`serves: http`): `check_connection` refuses a route that starts at `platform-http:` without it, warns when one says it and no route answers, and says where it is reached (`/connections/<name>/` of the installation's address); `apply_change` of such a connection says where its pages are (`pagesAt`). The schema's copy is synced: an event or an operation's answer may bring files for the case, a paid call says its cost (`usage.costUsd`), a reader of documents may compose a .pptx or .docx from a template (`documents.compose`), and the connections' program has the helpers `documentComposer`, `workbook` and `webPage`. **Needs:** a core that serves connections' pages (`agentric-os`).
