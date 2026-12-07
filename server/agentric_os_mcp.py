@@ -749,7 +749,7 @@ def list_approvals(a):
 @tool("list_case_files",
       "The files given to a case (a report, a scan, a book of figures), newest first: each with how far reading it went "
       "(`status`: waiting, reading, read, partly when some pages could not be read, failed, kept when nothing reads "
-      "documents), how many `pages` and how they were read (`reading.readBy`: as text, as tables, by a model that reads "
+      "documents or when a step made it and it is not a kind that is read, which is no problem), how many `pages` and how they were read (`reading.readBy`: as text, as tables, by a model that reads "
       "pictures; `reading.unreadPages`), why in words (`problem`), what reading it cost (`cost.dollars`; `cost.unpriced` "
       "when a model it used has no price) and how many of its pages agents quoted for values of the case (`quotedPages`).",
       {"caseId": S}, ["caseId"])
