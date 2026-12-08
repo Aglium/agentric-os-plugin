@@ -5,6 +5,8 @@ does adds a line under Unreleased in the same commit (see AGENTS.md).
 
 ## Unreleased
 
+## 0.2.5 — 2026-12-08
+
 - `list_case_files` says that a file a step made of a kind that is not read is kept as it is, with no problem.
 - The schema the plugin carries says that a connection's required settings may be named anywhere in its routes, also in an address, and that none of its routes runs until every one is entered.
 
