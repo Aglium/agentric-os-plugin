@@ -1183,6 +1183,8 @@ def remove_example(a):
       "20 latest others, unless `latest` says how many of the latest or `examples` names them (to check one case "
       "again; then the reference ones are not added). `sources`: `recorded` (default), what each case read back then; "
       "`live`, the systems as they are now. `examples`, `latest` and `sources` are for a draft (`changeId`) only. "
+      "A workflow with a step that runs another workflow is not tried on examples yet (the installation says so): "
+      "try each workflow it runs on its own. "
       "Nothing is sent anywhere; it costs money on AI, about what get_exam's estimate says, and stops at the "
       "installation's limit for one exam. A draft with 5 or more examples is checked by itself when it is saved. "
       "Needs an access that may propose changes.",
@@ -1426,11 +1428,24 @@ def known_here(solution=None, folder=None, connections=None):
         known["calculations"] = {c["key"] for c in call("GET", "/api/calculation-sheets")}
     except Refused:
         known = {}
+    try:
+        workflows = [w for w in call("GET", "/api/case-types") if w.get("key")]
+        # a step runs the version everybody has (a tenant's own is taken in its place only when the case runs)
+        known["workflows"] = {w["key"] for w in workflows if not w.get("tenantId")}
+        known["processes"] = {w["key"]: w.get("processKey") or w["key"] for w in workflows if not w.get("tenantId")}
+    except Refused:
+        pass
     for description in connections or []:
         if isinstance(description, dict) and description.get("connector"):
             offered = {o.get("name"): o.get("kind", "command") for o in description.get("operations") or [] if isinstance(o, dict)}
             known.setdefault("connections", {})[description["connector"]] = offered
     if isinstance(solution, dict):
+        case_types = [c for c in solution.get("caseTypes") or [] if isinstance(c, dict) and c.get("key")]
+        if known.get("workflows") is not None:
+            known["workflows"] |= {c["key"] for c in case_types}
+        known.setdefault("processes", {}).update({c["key"]: c.get("processKey") or c["key"] for c in case_types})
+        if folder:
+            known["calls"] = build_solution.solution_calls(folder, solution)
         for name, items in (("agents", "agents"), ("texts", "texts"), ("calculations", "calculations")):
             if solution.get(items):
                 known[name] = set(known.get(name) or set()) | {i.get("key") for i in solution[items] if isinstance(i, dict)}
@@ -1450,10 +1465,13 @@ def known_here(solution=None, folder=None, connections=None):
 
 
 PLAN = {"type": "object", "description": "the workflow as a plan: {key, name, about, start, byHandMinutes, byHandRole, "
-        "steps: [...]}; a step is a block {id, name, block, fields, next, onError: {CODE: step}, timer: {after | at, to}}, "
+        "given, steps: [...]}; given, for a workflow other workflows run: the names of the values it is handed (the "
+        "running step's give), which its steps may read from the start; a step is a block {id, name, block, fields, next, onError: {CODE: step}, timer: {after | at, to}}, "
         "a choice {id, name, choose: [{when: \"${...}\", to}, {otherwise: true, to}]}, values worked out {id, name, set: "
-        "{name: \"${...}\"}, next}, a person's approval {id, name, approval: true, next}, or an end {id, end: true}; any "
-        "step may say byHandMinutes, byHandRole, brings"}
+        "{name: \"${...}\"}, next}, a person's approval {id, name, approval: true, next}, another published workflow run "
+        "inside the same case {id, name, run: its key or \"${decision.method}\", give: {its name for a value: a value here "
+        "by its name or \"${...}\"}, takeBack: {name here: its name there}, next, onError, timer}, or an end {id, end: "
+        "true}; any step but run may say byHandMinutes, byHandRole, brings"}
 BUILDING_CONTEXT = {
     "solution": {"type": "object", "description": "the solution the workflow belongs to, shaped like solution.yaml: "
                                                   "its agents, texts, calculations and rules count as there"},
@@ -1720,7 +1738,7 @@ def propose_solution(a):
         payload["helpers"] = [h if isinstance(h, dict) else {"agent": h} for h in agent.get("helpers") or []]
         payload.setdefault("name", agent["key"])
         propose("agent", agent["key"], payload, "the agent %s" % agent["key"])
-    for case_type in solution.get("caseTypes") or []:
+    for case_type in build_solution.workflows_in_order(solution.get("caseTypes"), build_solution.solution_calls(folder, solution)):
         payload = {"name": case_type.get("name") or case_type["key"], "processKey": case_type["processKey"],
                    "bpmnXml": read(case_type["process"]), "startOn": case_type.get("startOn") or []}
         # a new workflow starts in Test run; one the installation has stays in Test run or Live as it is

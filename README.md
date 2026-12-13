@@ -112,13 +112,15 @@ offer, try it on recent events without sending anything, and say how long it too
 
 It builds configurations without the platform's code: connections (their description and their routes on Apache
 Camel, including pages and webhooks a connection serves at `/connections/<name>/` of the installation's address, files
-it gives a case and what a paid call cost), workflows made of the platform's blocks, tables of rules, calculations
-written line by line (lines of words, such as a company's name, among them), and whole solutions. Each is checked before anything is written or
+it gives a case and what a paid call cost), workflows made of the platform's blocks (a step of one may run another
+published workflow inside the same case, chosen by its key or by what an earlier step decided, with the values it hands
+over and takes back; when the workflow run concludes or escalates, the whole case ends so, and what it earns counts for the case), tables of rules, calculations written line by line (lines of words, such as a company's name, among them), and whole solutions. Each is checked before anything is written or
 proposed, against the schema the installation runs on (what a configuration may say, with Camel's own catalog for
 connections), or against the copy the plugin carries when no installation is reached: every block, field, way and
 value of a workflow, every address, option and setting of a route, every file and name of a solution. Files are
 written into a folder of your computer only once nothing stops them; a draft goes to the installation, which checks
-once more.
+once more. A workflow with a step that runs another is not yet tried on examples (exams, trying a draft): the
+installation refuses that in words; the workflows it runs are tried one by one, and the whole on a case in Test run.
 
 It finds the cases of one subject (an order, a company, a claim) by its type and id, open and finished alike.
 

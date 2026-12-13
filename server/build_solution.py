@@ -11,7 +11,7 @@ import xml.etree.ElementTree as ElementTree
 
 import schema_check
 import yaml_out
-from build_workflow import Report
+from build_workflow import Report, runs_again
 
 BPMN = "{http://www.omg.org/spec/BPMN/20100524/MODEL}"
 FLOWABLE = "{http://flowable.org/bpmn}"
@@ -34,6 +34,51 @@ def process_of(path):
         if texts:
             named.setdefault(field.get("name"), []).append(texts[0].strip())
     return [p.get("id") for p in processes], named
+
+
+def calls_in(path):
+    """The workflows a BPMN file's steps run (calledElement of its callActivity steps), expressions left out."""
+    root = ElementTree.parse(path).getroot()
+    return {c.get("calledElement").strip() for c in root.iter(BPMN + "callActivity")
+            if c.get("calledElement") and "${" not in c.get("calledElement")}
+
+
+def solution_calls(folder, solution):
+    """{workflow key: the workflows it runs, by their keys} of the solution's workflows whose files can be read."""
+    calls = {}
+    for case_type in (solution or {}).get("caseTypes") or []:
+        if not isinstance(case_type, dict) or not case_type.get("key") or not case_type.get("process"):
+            continue
+        path = os.path.join(os.path.abspath(os.path.expanduser(folder)), *str(case_type["process"]).split("/"))
+        try:
+            calls[case_type["key"]] = calls_in(path)
+        except (OSError, ElementTree.ParseError):
+            pass
+    return calls
+
+
+def workflows_in_order(case_types, calls):
+    """The solution's workflows, each after the workflows it runs, so that every draft applied in this order finds the
+    workflows it runs already published. A circle is kept in the order given (and refused by check)."""
+    case_types = [c for c in case_types or [] if isinstance(c, dict)]
+    by_key = {c.get("key"): c for c in case_types}
+    ordered, placed, visiting = [], set(), set()
+
+    def place(case_type):
+        mark = id(case_type)
+        if mark in placed or mark in visiting:
+            return
+        visiting.add(mark)
+        for called in sorted(calls.get(case_type.get("key")) or ()):
+            if called in by_key and called != case_type.get("key"):
+                place(by_key[called])
+        visiting.discard(mark)
+        placed.add(mark)
+        ordered.append(case_type)
+
+    for case_type in case_types:
+        place(case_type)
+    return ordered
 
 
 def check(schema, folder, solution, known=None):
@@ -103,6 +148,13 @@ def check(schema, folder, solution, known=None):
             if other and other not in agents:
                 report.problem(where, "names the agent “%s”, which is not there" % other)
 
+    calls = solution_calls(folder, solution)
+    run_by_others = set().union(*calls.values()) if calls else set()
+    workflows = None if known.get("workflows") is None else set(known["workflows"])
+    if workflows is not None:
+        workflows |= {c["key"] for c in solution.get("caseTypes") or []}
+    process_keys = dict(known.get("processes") or {})
+    process_keys.update({c["key"]: c["processKey"] for c in solution.get("caseTypes") or []})
     keys = [c["key"] for c in solution.get("caseTypes") or []]
     for key in set(k for k in keys if keys.count(k) > 1):
         report.problem("caseTypes", "Two workflows have the key “%s”" % key)
@@ -114,8 +166,9 @@ def check(schema, folder, solution, known=None):
                            % (case_type["policy"], "" if known.get("rules") is None else " and the installation does not have"))
         if not case_type.get("shadow"):
             report.warn(where, "is not in Test run (shadow: true): a new workflow starts there, and goes Live as its own later change")
-        if not case_type.get("startOn") and not case_type.get("schedule"):
-            report.warn(where, "starts on no event and at no time: nothing will open a case of it")
+        if not case_type.get("startOn") and not case_type.get("schedule") and case_type["key"] not in run_by_others:
+            report.warn(where, "starts on no event and at no time, and no workflow of the solution runs it: nothing will "
+                               "open a case of it")
         if not path:
             continue
         try:
@@ -138,6 +191,19 @@ def check(schema, folder, solution, known=None):
         for calculation in named.get("calculation", []):
             if calculation not in calculations:
                 report.problem(where, "a step works out the calculation “%s”, which neither the solution nor the installation has" % calculation)
+        def is_this(name, case_type=case_type):
+            return name == case_type["key"] or process_keys.get(name) == case_type["processKey"] or name == case_type["processKey"]
+
+        for called in sorted(calls.get(case_type["key"]) or ()):
+            if is_this(called):
+                report.problem(where, "a step runs this workflow itself: a workflow cannot run itself")
+            elif workflows is not None and called not in workflows:
+                report.problem(where, "a step runs the workflow “%s”, which neither the solution nor the installation has" % called)
+            else:
+                way = runs_again(called, is_this, calls)
+                if way:
+                    report.problem(where, "a step runs “%s”, which runs this workflow again (%s): workflows cannot run "
+                                          "one another in a circle" % (called, " → ".join([case_type["key"]] + way)))
         if connections is not None:
             for connection in named.get("connector", []):
                 if connection not in connections:

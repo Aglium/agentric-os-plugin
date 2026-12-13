@@ -307,6 +307,31 @@ class SolutionProposed(unittest.TestCase):
                     server.propose_solution({"folder": folder, "solution": solution, "note": "why"})
 
 
+class WorkflowsAWorkflowMayRun(unittest.TestCase):
+    """A step may run a published workflow or one of the solution being built; nothing is checked when the installation
+    cannot say which it has."""
+
+    def test_published_workflows_and_the_solutions_count(self):
+        def call(method, path, body=None, query=None):
+            if path == "/api/case-types":
+                return [{"key": "value-by-earnings", "processKey": "valueByEarnings"}, {"key": "value-by-earnings", "tenantId": "t1"},
+                        {"key": "only-a-tenants", "processKey": "onlyATenants", "tenantId": "t1"}]
+            return []
+
+        solution = {"caseTypes": [{"key": "report", "processKey": "writeValuationReport", "process": "missing.xml"}]}
+        with mock.patch.object(server, "call", side_effect=call):
+            known = server.known_here(solution)
+        self.assertEqual({"value-by-earnings", "report"}, known["workflows"])
+        self.assertEqual({"value-by-earnings": "valueByEarnings", "report": "writeValuationReport"}, known["processes"])
+
+    def test_not_known_when_the_installation_does_not_answer(self):
+        def call(method, path, body=None, query=None):
+            raise server.Refused("not reached", 503, {})
+
+        with mock.patch.object(server, "call", side_effect=call):
+            self.assertNotIn("workflows", server.known_here({"caseTypes": []}))
+
+
 class WorkflowProposed(unittest.TestCase):
     """A fix of a workflow the installation has keeps it Live and keeps the events that open its cases."""
 

@@ -2,11 +2,15 @@
 way the installation will, and further: a value used before any step worked it out, a way that leads nowhere, an
 error caught that the step never ends with.
 
-A plan is data: the workflow's key and name, the step it starts at, and its steps. A step is one of
+A plan is data: the workflow's key and name, the step it starts at, and its steps; a workflow other workflows run says
+what it is handed ("given": [names], as the running step's give names them). A step is one of
     {"id", "name", "block": <a block of blocks.json>, "fields": {...}, "next", "onError": {CODE: step}, "timer": ...}
     {"id", "name", "choose": [{"when": "${...}", "to": step}, ..., {"otherwise": true, "to": step}]}
     {"id", "name", "set": {"variable": "${expression}"}, "next"}
     {"id", "name", "approval": true, "next", "timer": ...}         a person decides; the case gets `approved`
+    {"id", "name", "run": <a workflow's key or "${...}">, "give": {name there: name here | "${...}"},
+     "takeBack": {name here: name there}, "next", "onError": {CODE: step}, "timer": ...}
+                                                                   another published workflow runs inside the case
     {"id", "name", "end": true}
 and may say what it is worth: "byHandMinutes", "byHandRole", "brings"; a step that may hand its case to people may say
 what a person does then: "forPeople", one sentence that starts with a verb. A timer is {"after": "PT24H" | "at": "${...}",
@@ -23,6 +27,8 @@ STRINGS = re.compile(r"'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\"")
 JUEL_WORDS = {"true", "false", "null", "empty", "not", "and", "or", "eq", "ne", "lt", "gt", "le", "ge", "div", "mod",
               "instanceof", "execution"}
 HELPERS = {"time", "history", "memory", "files", "settings", "dates", "values", "connections", "options", "connector"}
+KEY = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
+WORKFLOW = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]*$")
 DEFAULT = re.compile(r"Default:\s*([A-Za-z_][A-Za-z0-9_]*)")
 ESTIMATE = ("byHandMinutes", "byHandRole", "brings", "forPeople")
 
@@ -46,7 +52,10 @@ class Report:
 def check(schema, plan, known=None):
     """What is wrong with a plan. known: what the installation or the solution offers, to check names against:
     {"connections": {name: {operation: kind}}, "agents": set, "texts": set, "rules": set, "calculations": set,
-    "claims": {agent: [values it must give] or None when it gives none}} (each left out when not known)."""
+    "claims": {agent: [values it must give] or None when it gives none}, "workflows": set of the keys of published
+    workflows (and of the solution's), "processes": {workflow key: its processKey}, "calls": {workflow key: set of the
+    workflows it runs}} (each left out when not known). A step runs a workflow by its key, which a solution may give
+    apart from its processKey; a plan's key is its processKey."""
     report = Report()
     known = known or {}
     blocks = {b["key"]: b for b in schema.file("blocks.json")}
@@ -55,7 +64,7 @@ def check(schema, plan, known=None):
         report.problem("plan", "has to be the plan as an object: {key, name, start, steps}")
         return report
     key = plan.get("key")
-    if not isinstance(key, str) or not re.match(r"^[A-Za-z][A-Za-z0-9_]*$", key):
+    if not isinstance(key, str) or not KEY.match(key):
         report.problem("key", "The workflow needs a key of letters and digits starting with a letter, such as orderPaid: it is the process's id")
     if not plan.get("name"):
         report.problem("name", "The workflow needs a name people read, such as “Thank a customer for an order”")
@@ -72,10 +81,17 @@ def check(schema, plan, known=None):
         if step["id"] in by_id or step["id"] == "start":
             report.problem(where, "The id “%s” is used twice (or is start, which the workflow's beginning has)" % step["id"])
         by_id[step["id"]] = step
+    given = plan.get("given")
+    if given is not None and (not isinstance(given, list) or not all(isinstance(g, str) and ID.match(g) for g in given)):
+        report.problem("given", "says what this workflow is handed by the step that runs it: a list of names, such as [\"valuation\"]")
+    elif given:
+        for name in given:
+            if name in workflow["variables"]["atStart"]:
+                report.problem("given", "“%s” is what every case starts with: the workflow has it without being handed it" % name)
     if plan.get("start") not in by_id:
         report.problem("start", "Say at which step the workflow starts: start is the id of one of its steps")
     for step in by_id.values():
-        _check_step(step, by_id, blocks, known, report)
+        _check_step(step, by_id, blocks, known, report, key, workflow)
     if report.problems:
         return report
     _check_ways(plan, by_id, report)
@@ -84,29 +100,29 @@ def check(schema, plan, known=None):
     _check_values(plan, by_id, blocks, workflow, report)
     _check_approval_ways(by_id, known, report)
     _check_claims(by_id, blocks, known, report)
-    if not any(step.get("byHandMinutes") for step in by_id.values()) and not plan.get("byHandMinutes"):
+    if not any(step.get("byHandMinutes") or _kind_of(step) == "run" for step in by_id.values()) and not plan.get("byHandMinutes"):
         report.warn("plan", "Nothing says how long a person would take to do this work (byHandMinutes, byHandRole), so "
                             "the installation counts no saving for it. Say it on the steps that do a person's work, honestly")
     return report
 
 
 def _kind_of(step):
-    for kind in ("block", "choose", "set", "approval", "end"):
+    for kind in ("block", "choose", "set", "approval", "run", "end"):
         if kind in step and step[kind] not in (None, False):
             return kind
     return None
 
 
-def _check_step(step, by_id, blocks, known, report):
+def _check_step(step, by_id, blocks, known, report, key=None, workflow=None):
     where = "steps[%s]" % step["id"]
     kind = _kind_of(step)
     if kind is None:
-        report.problem(where, "says neither block, choose, set, approval nor end: it is not known what it does")
+        report.problem(where, "says neither block, choose, set, approval, run nor end: it is not known what it does")
         return
     if kind != "end" and not step.get("name"):
         report.problem(where, "needs a name people read, such as “Read the order”")
     targets = []
-    if kind in ("block", "set", "approval"):
+    if kind in ("block", "set", "approval", "run"):
         targets.append(("next", step.get("next")))
     for code, target in (step.get("onError") or {}).items():
         targets.append(("onError." + code, target))
@@ -166,8 +182,92 @@ def _check_step(step, by_id, blocks, known, report):
         timer = step["timer"]
         if not isinstance(timer, dict) or bool(timer.get("after")) == bool(timer.get("at")):
             report.problem(where + ".timer", "says after (a duration such as PT24H, P3D) or at (a moment, ${...}), one of them")
-    if kind not in ("block", "approval") and step.get("timer") is not None:
+    if kind not in ("block", "approval", "run") and step.get("timer") is not None:
         report.problem(where + ".timer", "Only a step that does something or waits can have a timer")
+    if kind == "run":
+        _check_run(step, key, known, report, set((workflow or {}).get("variables", {}).get("atStart") or ()))
+
+
+def _is_expression(value):
+    return isinstance(value, str) and value.strip().startswith("${") and value.strip().endswith("}")
+
+
+def _check_run(step, key, known, report, carried=frozenset()):
+    """A step that runs another published workflow inside the same case: which one, what it is handed, what comes back."""
+    where = "steps[%s]" % step["id"]
+    called = step["run"].strip() if isinstance(step["run"], str) else step["run"]
+    workflows = known.get("workflows")
+    if isinstance(called, str) and called.count("${") > 1:
+        report.problem(where + ".run", "works out the workflow to run with one expression written ${...}, not several "
+                                       "joined: work the key out in an earlier step (set) and name that value here")
+    elif _is_expression(called):
+        report.warn(where + ".run", "The workflow to run is worked out when the case gets here (%s): every value it can "
+                                    "take has to be the key of a published workflow, or the case stops at this step "
+                                    "until that workflow is there" % called.strip())
+    elif not isinstance(called, str) or not WORKFLOW.match(called):
+        report.problem(where + ".run", "says which workflow to run: its key, such as value-by-earnings, or an expression "
+                                       "giving it, such as ${decision.method}")
+    else:
+        processes = known.get("processes") or {}
+
+        def is_this(name):
+            return bool(key) and (name == key or processes.get(name) == key)
+
+        if is_this(called):
+            report.problem(where + ".run", "runs this workflow itself: a workflow cannot run itself")
+        elif workflows is not None and called not in workflows:
+            report.problem(where + ".run", "There is no published workflow “%s”. The workflows: %s"
+                           % (called, ", ".join(sorted(w for w in workflows if w)) or "none yet"))
+        circle = [] if is_this(called) else runs_again(called, is_this, known.get("calls") or {})
+        if circle:
+            report.problem(where + ".run", "“%s” runs this workflow again (%s): workflows cannot run one another in a "
+                                           "circle" % (called, " → ".join([key] + circle)))
+    give = step.get("give")
+    if give is not None and not isinstance(give, dict):
+        report.problem(where + ".give", "says what the workflow it runs is handed: {its name for it: a value here by its name, or \"${...}\"}")
+        give = {}
+    for there in sorted(set(give or {}) & set(carried)):
+        report.problem("%s.give.%s" % (where, there), "The workflow it runs is given the case's own %s already: it "
+                                                      "belongs to the same case and cannot be handed another" % there)
+    for there, value in (give or {}).items():
+        if not ID.match(str(there)) or not (_is_expression(value) or (isinstance(value, str) and ID.match(value))):
+            report.problem("%s.give.%s" % (where, there), "is handed a value here by its name, such as figures, or "
+                                                         "worked out by one expression written ${...}")
+    back = step.get("takeBack")
+    if back is not None and not isinstance(back, dict):
+        report.problem(where + ".takeBack", "says what comes back: {its name here: its name in the workflow run}")
+        back = {}
+    for here in sorted(set(back or {}) & set(carried)):
+        report.problem("%s.takeBack.%s" % (where, here), "is what makes this case the case (%s): nothing the workflow "
+                                                         "it runs works out may take its place" % here)
+    for here, there in (back or {}).items():
+        if not ID.match(str(here)) or not (isinstance(there, str) and ID.match(there)):
+            report.problem("%s.takeBack.%s" % (where, here), "takes back a value of the workflow run by its name there, "
+                                                             "such as valuation")
+    if not back:
+        report.warn(where, "takes nothing back (takeBack): what the workflow it runs works out stays there, and the steps "
+                           "after this one see none of it")
+    for said in ESTIMATE:
+        if step.get(said) not in (None, ""):
+            report.warn(where, "says %s: what the work is worth is said on the steps of the workflow it runs, and counts "
+                               "for the case from there" % said)
+            break
+
+
+def runs_again(called, is_this, calls, seen=None):
+    """The workflows along which the workflow called runs this one again (is_this tells it by its key), ending with
+    this one's key as the step names it, or [] when it never does."""
+    seen = seen if seen is not None else set()
+    if called in seen:
+        return []
+    seen.add(called)
+    for further in sorted(calls.get(called) or ()):
+        if is_this(further):
+            return [called, further]
+        way = runs_again(further, is_this, calls, seen)
+        if way:
+            return [called] + way
+    return []
 
 
 def _check_names(step, block, fields, known, report):
@@ -199,7 +299,7 @@ def _after(step):
     """The steps a step may lead to."""
     kind = _kind_of(step)
     nexts = []
-    if kind in ("block", "set", "approval") and step.get("next"):
+    if kind in ("block", "set", "approval", "run") and step.get("next"):
         nexts.append(step["next"])
     if kind == "choose":
         nexts += [w.get("to") for w in step["choose"] if isinstance(w, dict)]
@@ -225,7 +325,7 @@ def _check_ways(plan, by_id, report):
         report.problem("steps", "The workflow has no end: add a step {id, end: true}")
         return
     for step_id, step in by_id.items():
-        if _kind_of(step) in ("block", "set", "approval") and not step.get("next"):
+        if _kind_of(step) in ("block", "set", "approval", "run") and not step.get("next"):
             report.problem("steps[%s]" % step_id, "says nothing about what comes next (next)")
     # every step can still reach an end
     reaches = set(ends)
@@ -248,6 +348,8 @@ def _sets(step, blocks):
         return set(step["set"])
     if kind == "approval":
         return {"approved"}
+    if kind == "run":
+        return set(step.get("takeBack") or {}) if isinstance(step.get("takeBack"), dict) else set()
     if kind != "block":
         return set()
     block = blocks[step["block"]]
@@ -276,16 +378,24 @@ def _used(value):
 
 def _check_values(plan, by_id, blocks, workflow, report):
     known_at_start = set(workflow["variables"]["atStart"]) | set(workflow["variables"]["setByTheWorkflow"])
+    known_at_start |= {g for g in plan.get("given") or [] if isinstance(g, str)} if isinstance(plan.get("given"), list) else set()
     # what is surely set when a step begins: what all the ways into it set, worked out until nothing changes
     every = set().union(*(_sets(s, blocks) for s in by_id.values())) | known_at_start
     into = {s: [] for s in by_id}
     for step_id, step in by_id.items():
-        for n in _after(step):
-            # a step left by an error or a timer did not finish: what it would have set is not set that way
-            through_error = n in (step.get("onError") or {}).values() or (isinstance(step.get("timer"), dict) and step["timer"].get("to") == n)
-            if not (_kind_of(step) == "block" and through_error and n != step.get("next")):
+        if _kind_of(step) not in ("block", "run"):
+            for n in _after(step):
                 into[n].append((step_id, True))
-            else:
+            continue
+        # a step left by an error or a timer did not finish: what it would have set is not set that way, also when
+        # that way leads where next does
+        if step.get("next"):
+            into[step["next"]].append((step_id, True))
+        left = list((step.get("onError") or {}).values())
+        if isinstance(step.get("timer"), dict):
+            left.append(step["timer"].get("to"))
+        for n in left:
+            if n:
                 into[n].append((step_id, False))
     surely = {s: set(every) for s in by_id}
     surely[plan["start"]] = set(known_at_start)
@@ -310,6 +420,7 @@ def _check_values(plan, by_id, blocks, workflow, report):
         values += [w.get("when") for w in step.get("choose") or [] if isinstance(w, dict)]
         if isinstance(step.get("timer"), dict):
             values.append(step["timer"].get("at"))
+        values += _run_values(step)
         used = set()
         for value in values:
             used |= _used(value)
@@ -371,6 +482,18 @@ def _past_choices(target, by_id, seen=None):
     return target
 
 
+def _run_values(step):
+    """What a step that runs another workflow reads here: the expression naming it and what it hands over (a value
+    handed by its name is read as ${name})."""
+    if _kind_of(step) != "run":
+        return []
+    values = [step["run"]] if _is_expression(step["run"]) else []
+    for value in (step.get("give") or {}).values() if isinstance(step.get("give"), dict) else []:
+        if isinstance(value, str):
+            values.append(value if "${" in value else "${%s}" % value)
+    return values
+
+
 CLAIMED = re.compile(r"(?<![A-Za-z0-9_.])([A-Za-z_][A-Za-z0-9_]*)\.claimed\.([A-Za-z_][A-Za-z0-9_]*)")
 
 
@@ -399,6 +522,7 @@ def _check_claims(by_id, blocks, known, report):
         texts = [v for v in (step.get("fields") or {}).values() if isinstance(v, str)]
         texts += [v for v in (step.get("set") or {}).values() if isinstance(v, str)] if isinstance(step.get("set"), dict) else []
         texts += [w.get("when") for w in step.get("choose") or [] if isinstance(w, dict) and isinstance(w.get("when"), str)]
+        texts += _run_values(step)
         said = set()
         for text in texts:
             for result, value in CLAIMED.findall(text):
@@ -442,7 +566,7 @@ def bpmn(schema, plan, solution=None):
     for step in plan["steps"]:
         out += _element(step, blocks)
         kind = _kind_of(step)
-        if kind in ("block", "set", "approval"):
+        if kind in ("block", "set", "approval", "run"):
             flows.append((step["id"], step["next"], None, False))
         if kind == "choose":
             for way in step["choose"]:
@@ -499,6 +623,20 @@ def _element(step, blocks):
         return ['    <exclusiveGateway id="%s" name=%s/>' % (sid, name)]
     if kind == "approval":
         return ['    <userTask id="%s" name=%s flowable:category="approval"%s/>' % (sid, name, _worth(step))]
+    if kind == "run":
+        lines = ['    <callActivity id="%s" name=%s calledElement=%s>' % (sid, name, quoteattr(step["run"].strip()))]
+        give, back = step.get("give") or {}, step.get("takeBack") or {}
+        if give or back:
+            lines.append('      <extensionElements>')
+            for there, value in give.items():
+                value = value.strip()
+                source = ("sourceExpression=%s" % quoteattr(value)) if "${" in value else ("source=%s" % quoteattr(value))
+                lines.append('        <flowable:in %s target=%s/>' % (source, quoteattr(there)))
+            for here, there in back.items():
+                lines.append('        <flowable:out source=%s target=%s/>' % (quoteattr(there), quoteattr(here)))
+            lines.append('      </extensionElements>')
+        lines.append('    </callActivity>')
+        return lines
     if kind == "set":
         script = "".join("${execution.setVariable('%s', %s)}" % (k, v.strip()[2:-1].strip()) for k, v in step["set"].items())
         return ['    <scriptTask id="%s" name=%s scriptFormat="juel" flowable:autoStoreVariables="false"%s>' % (sid, name, _worth(step)),

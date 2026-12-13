@@ -358,6 +358,158 @@ class Workflow(unittest.TestCase):
         self.assertNotIn("claimed", self.problems(plan, {"claims": {"order-reader": None}}))
 
 
+VALUING = {
+    "key": "valueCompany", "name": "Value a company", "start": "choose",
+    "steps": [
+        {"id": "choose", "name": "Choose the method", "block": "decide", "fields": {"rules": "valuationMethod"},
+         "next": "value"},
+        {"id": "value", "name": "Value the company", "run": "${decision.method}",
+         "give": {"figures": "subjectId", "amount": "${event.amount}"}, "takeBack": {"valuation": "valuation"},
+         "next": "report", "onError": {"*": "stuck"}},
+        {"id": "report", "name": "Report the value", "run": "valuation-report", "give": {"valuation": "valuation"},
+         "takeBack": {"report": "report"}, "next": "done"},
+        {"id": "stuck", "name": "Could not value it", "block": "escalate", "fields": {"reason": "The valuation did not finish"},
+         "next": "done"},
+        {"id": "done", "end": True},
+    ],
+}
+BPMN_NS = "{http://www.omg.org/spec/BPMN/20100524/MODEL}"
+FLOWABLE_NS = "{http://flowable.org/bpmn}"
+
+
+class WorkflowThatRunsAnother(unittest.TestCase):
+    KNOWN = {"workflows": {"value-by-earnings", "value-by-assets", "valuation-report", "value-company"},
+             "processes": {"valuation-report": "writeValuationReport", "value-company": "valueCompany"}}
+
+    def check(self, plan, known=None):
+        return build_workflow.check(SCHEMA, plan, self.KNOWN if known is None else known)
+
+    def said(self, items):
+        return " / ".join(i["what"] for i in items)
+
+    def test_a_step_that_runs_another_workflow_is_written_as_the_schema_says(self):
+        report = self.check(VALUING)
+        self.assertEqual([], report.problems, report.problems)
+        self.assertIn("worked out when the case gets here", self.said(report.warnings))
+        root = ElementTree.fromstring(build_workflow.bpmn(SCHEMA, VALUING, "valuation"))
+        calls = {c.get("id"): c for c in root.iter(BPMN_NS + "callActivity")}
+        self.assertEqual("${decision.method}", calls["value"].get("calledElement"))
+        self.assertEqual("valuation-report", calls["report"].get("calledElement"))
+        given = [(i.get("source"), i.get("sourceExpression"), i.get("target")) for i in calls["value"].iter(FLOWABLE_NS + "in")]
+        self.assertEqual([("subjectId", None, "figures"), (None, "${event.amount}", "amount")], given)
+        back = [(o.get("source"), o.get("target")) for o in calls["value"].iter(FLOWABLE_NS + "out")]
+        self.assertEqual([("valuation", "valuation")], back)
+        boundaries = [b.get("attachedToRef") for b in root.iter(BPMN_NS + "boundaryEvent")]
+        self.assertEqual(["value"], boundaries)
+        self.assertEqual(set(), {e.tag for e in root.iter() if e.tag == BPMN_NS + "serviceTask" and e.get("id") in calls})
+
+    def test_what_comes_back_is_known_to_the_steps_after_and_nothing_else(self):
+        plan = copy.deepcopy(VALUING)
+        plan["steps"][2]["give"] = {"valuation": "valuation", "notes": "${notes}"}
+        self.assertIn("uses “notes”, which no step of the workflow sets", self.said(self.check(plan).problems))
+        plan = copy.deepcopy(VALUING)
+        plan["steps"][3]["fields"]["reason"] = "${valuation}"  # reached when the run did not finish
+        self.assertIn("uses “valuation” before it is worked out on every way", self.said(self.check(plan).problems))
+
+    def test_a_workflow_that_is_not_published_itself_or_a_circle_is_refused(self):
+        plan = copy.deepcopy(VALUING)
+        plan["steps"][2]["run"] = "write-report"
+        self.assertIn("There is no published workflow “write-report”", self.said(self.check(plan).problems))
+        for itself in ("valueCompany", "value-company"):  # by its process or by its key as a workflow
+            plan["steps"][2]["run"] = itself
+            self.assertIn("a workflow cannot run itself", self.said(self.check(plan).problems))
+        plan["steps"][2]["run"] = "valuation-report"
+        known = dict(self.KNOWN, calls={"valuation-report": {"send-report"}, "send-report": {"value-company"}})
+        self.assertIn("valueCompany → valuation-report → send-report → value-company", self.said(self.check(plan, known).problems))
+        plan["steps"][2]["run"] = "not a key"
+        self.assertIn("says which workflow to run", self.said(self.check(plan).problems))
+
+    def test_nothing_taken_back_is_worth_knowing_and_values_are_handed_by_name_or_expression(self):
+        plan = copy.deepcopy(VALUING)
+        del plan["steps"][2]["takeBack"]
+        self.assertIn("takes nothing back", self.said(self.check(plan).warnings))
+        plan["steps"][2]["give"] = {"valuation": "the valuation"}
+        self.assertIn("is handed a value here by its name", self.said(self.check(plan).problems))
+
+    def test_a_workflow_that_is_run_reads_what_it_is_handed_and_nothing_else(self):
+        plan = {"key": "writeValuationReport", "name": "Write the report", "start": "write", "given": ["valuation"],
+                "steps": [{"id": "write", "name": "Write it", "set": {"report": "${valuation} ${figures}"}, "next": "done"},
+                          {"id": "done", "end": True}]}
+        problems = self.said(self.check(plan).problems)
+        self.assertNotIn("“valuation”", problems)
+        self.assertIn("uses “figures”, which no step of the workflow sets", problems)
+        plan["given"] = ["valuation", "subjectId"]
+        self.assertIn("is what every case starts with", self.said(self.check(plan).problems))
+        plan["given"] = "valuation"
+        self.assertIn("a list of names", self.said(self.check(plan).problems))
+
+    def test_what_makes_the_case_the_case_is_neither_handed_nor_taken_back(self):
+        plan = copy.deepcopy(VALUING)
+        plan["steps"][2]["give"] = {"valuation": "valuation", "caseId": "${'another'}"}
+        plan["steps"][2]["takeBack"] = {"subjectId": "report"}
+        problems = self.said(self.check(plan).problems)
+        self.assertIn("given the case's own caseId already", problems)
+        self.assertIn("is what makes this case the case (subjectId)", problems)
+
+    def test_a_workflow_named_by_several_expressions_is_refused(self):
+        plan = copy.deepcopy(VALUING)
+        plan["steps"][1]["run"] = "${decision.method}${'-v2'}"
+        self.assertIn("one expression written ${...}, not several", self.said(self.check(plan).problems))
+        plan["steps"][1]["run"] = " value-by-earnings "  # spaces around a key are taken away, as the core does
+        self.assertEqual([], self.check(plan).problems)
+        self.assertIn('calledElement="value-by-earnings"', build_workflow.bpmn(SCHEMA, plan))
+
+    def test_an_error_way_to_the_next_step_takes_nothing_back(self):
+        plan = copy.deepcopy(VALUING)
+        plan["steps"][1]["onError"] = {"*": "report"}
+        del plan["steps"][3]
+        self.assertIn("uses “valuation” before it is worked out on every way", self.said(self.check(plan).problems))
+
+    def test_a_step_that_runs_itself_is_still_checked_for_what_it_hands_over(self):
+        plan = copy.deepcopy(VALUING)
+        plan["steps"][2]["run"] = "valueCompany"
+        plan["steps"][2]["give"] = {"valuation": "the valuation"}
+        problems = self.said(self.check(plan).problems)
+        self.assertIn("a workflow cannot run itself", problems)
+        self.assertIn("is handed a value here by its name", problems)
+
+    def test_names_are_not_checked_when_the_installation_could_not_say_its_workflows(self):
+        self.assertEqual([], self.check(VALUING, {}).problems)
+
+    def test_a_solution_runs_its_parts_in_order_and_a_part_needs_no_event(self):
+        with tempfile.TemporaryDirectory() as folder:
+            os.makedirs(os.path.join(folder, "workflows"))
+            report_plan = {"key": "writeValuationReport", "name": "Write the report", "start": "write", "given": ["valuation"],
+                           "steps": [{"id": "write", "name": "Write it", "set": {"report": "${valuation}"}, "next": "done"},
+                                     {"id": "done", "end": True}]}
+            self.assertEqual([], build_workflow.check(SCHEMA, report_plan).problems)
+            caller = copy.deepcopy(VALUING)
+            caller["steps"][1]["run"] = "valuation-report"
+            for plan in (caller, report_plan):
+                with open(os.path.join(folder, "workflows", plan["key"] + ".bpmn20.xml"), "w") as f:
+                    f.write(build_workflow.bpmn(SCHEMA, plan, "valuation"))
+            solution = {"solution": "valuation", "caseTypes": [
+                {"key": "value-company", "name": "Value a company", "process": "workflows/valueCompany.bpmn20.xml",
+                 "processKey": "valueCompany", "startOn": ["company.asked"], "shadow": True},
+                {"key": "valuation-report", "name": "Write a valuation report", "process": "workflows/writeValuationReport.bpmn20.xml",
+                 "processKey": "writeValuationReport", "shadow": True}]}
+            report = build_solution.check(SCHEMA, folder, solution, {"workflows": set(), "rules": {"valuationMethod"}})
+            self.assertEqual([], report.problems, report.problems)
+            self.assertNotIn("nothing will open a case", json.dumps(report.warnings))
+            calls = build_solution.solution_calls(folder, solution)
+            self.assertEqual({"value-company": {"valuation-report"}, "valuation-report": set()}, calls)
+            ordered = build_solution.workflows_in_order(solution["caseTypes"], calls)
+            self.assertEqual(["valuation-report", "value-company"], [c["key"] for c in ordered])
+
+            solution["caseTypes"].pop()
+            problems = json.dumps(build_solution.check(SCHEMA, folder, solution, {"workflows": set(), "rules": {"valuationMethod"}}).problems, ensure_ascii=False)
+            self.assertIn("runs the workflow “valuation-report”, which neither the solution nor the installation has", problems)
+
+            calls = {"value-company": {"valuation-report"}, "valuation-report": {"value-company"}}
+            cases = [{"key": "value-company"}, {"key": "valuation-report"}]
+            self.assertEqual(2, len(build_solution.workflows_in_order(cases, calls)))
+
+
 POLICY = {"key": "ordersPolicy", "name": "Orders: what may be done without asking", "about": "What goes out by itself", "policy": True,
           "inputs": [{"label": "Operation", "looksAt": "operation"}, {"label": "Amount", "looksAt": "order.total", "type": "number"}],
           "rows": [{"when": ["message.send", {"compare": "> 100"}], "then": ["NEEDS_APPROVAL"], "why": "Big orders are looked at"},

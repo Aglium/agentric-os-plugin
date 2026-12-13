@@ -176,12 +176,31 @@ installation is reached (then the installation checks again when a draft is prop
   (`documentComposer`; a reader of documents offers it as `documents.compose`), read a sheet of an Excel book as rows
   (`workbook`) and the text of a web page (`webPage`).
 - **A workflow**: `workflow_parts` (the blocks, their fields and how they end; what else a workflow may contain), then a
-  plan: steps that are blocks, choices, values worked out, approvals and ends, with `next`, `onError` and timers.
+  plan: steps that are blocks, choices, values worked out, approvals, other workflows run and ends, with `next`,
+  `onError` and timers.
   `check_workflow_plan` until `ready` (give the solution and connections being built, so their agents, texts, rules and
   operations count), then `write_workflow` into the solution's folder or `propose_workflow` as a draft: a new workflow in
   Test run, one the installation has in Test run or Live as it is.
   Say on the steps that do a person's work how long it takes (`byHandMinutes`, `byHandRole`). On a `handleCase` step whose cases a person finishes by hand, say what that person does
   (`forPeople`, one sentence that starts with a verb): the Inbox shows it as what to do.
+- **A workflow made of parts**: a step `{id, name, run, give, takeBack, next}` runs another published workflow inside
+  the same case and goes on when it ends, so a case is built of parts changed one by one (gather → the method a table of
+  rules chooses → report). `run` is the workflow's key (as in solution.yaml, not its processKey), or a value an earlier
+  step gave, such as `${decision.method}` after a decide step: then every value it can take has to be a published
+  workflow, or the case stops there. The workflow run knows only what every case starts with and what `give` hands it
+  (`{its name: a value here by name, or "${...}"}`); its own plan lists those names as `given` (`["valuation"]`), so its
+  steps may read them from the start. Only what `takeBack` names (`{name here: name there}`) comes back, and only when
+  the workflow run ended well, so take back what later steps read. What makes the case the case (`caseId`, `caseType`,
+  `tenantId`, `subjectType`, `subjectId`, `eventType`, `event`) is carried by itself and is never handed over or taken
+  back. The workflow run belongs to the case: when it ends after a `conclude` or `escalate` step, the whole case ends
+  with that outcome and the steps after the running step do not run; the `revenue` it sets counts for the case. Errors of the workflow run end the step: catch them with `onError`. A workflow only run by others
+  needs no `startOn`; publish it first (`propose_solution` orders them so). A step runs the version of a workflow
+  everybody has (a tenant's own is taken in its place when the case runs), never one only a tenant has. A workflow
+  cannot run itself, nor one that runs it again. A workflow other workflows run by name cannot be removed while they
+  do: the installation names them. A step of the workflow run is named `<the running step's id>/<its own id>`
+  (`value/calculate`) in the case's commands, history and values, “Value the company › Calculate” on its screens; a
+  case done again from such a step starts again from the step that ran it. A workflow with such a step is not yet tried
+  on examples (exams, `try_workflow_draft`): try each workflow it runs on its own, and the whole on a case in Test run.
 - **A calculation** written line by line: its lines as data shaped like calculation.schema.json; `check_calculation`
   until `ready`, then `write_calculation` into the solution's folder, or `propose_change` kind calculation. A line of
   words (a company's name, a country, a ticker) is `type: text`: given by the step, one value, never a check or an
