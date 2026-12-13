@@ -5,6 +5,8 @@ does adds a line under Unreleased in the same commit (see AGENTS.md).
 
 ## Unreleased
 
+## 0.3.0 — 2026-12-13
+
 - A workflow may be built of parts: a step of a plan may run another published workflow inside the same case (`run`: its key, or a value an earlier step gave such as `${decision.method}`), handing it values (`give`, which the workflow run lists as `given` and may read from the start) and taking values back (`takeBack`); what makes the case the case (`caseId`, `subjectId` and the rest a case starts with) is neither handed over nor taken back, and when the workflow run ends with a conclude or escalate step the whole case ends with that outcome, while revenue it sets counts for the case; it is written as `callActivity` with `flowable:in`/`flowable:out`, as the schema says. `check_workflow_plan` (and with it `write_workflow`, `propose_workflow` and the solution's checks) refuses a workflow that is not published for everybody or in the solution, one that runs itself or runs this one again, or one named by more than one expression, and warns when the workflow is worked out by an expression or nothing comes back. A workflow of a solution that another of its workflows runs needs no event to start on, and `propose_solution` proposes the workflows run before those that run them. A value a step would set is no longer counted as set on its error or timer way when that way leads to the same step as its next. The schema's copy is synced. **Needs:** a core whose workflows may run one another (`agentric-os`).
 
 ## 0.2.5 — 2026-12-08
