@@ -1,4 +1,4 @@
-"""Checks a workflow's scenarios (scenarios/<workflow>.yaml of a solution) the way the installation will, and writes them.
+"""Checks a workflow's scenarios (scenarios/<workflow>.json of a solution) the way the installation will, and writes them.
 
 Scenarios are what a workflow has to do, written as situations it is tried on: what starts a case, what the connected
 systems, the agents and the people answer in it, and what the case has to come to. They are given as data shaped like
@@ -6,12 +6,12 @@ scenarios.schema.json, {scenarios: [...]}, and checked against the schema and fo
 every scenario has a name of its own and says at least one thing the case has to come to, an operation answers or
 refuses but not both, and nothing has to be done and never done at once. When the installation's connections and agents
 are known, every operation and agent named has to be one of them. The installation checks them again when they are
-proposed, and runs them (run_scenarios); nothing here runs a workflow.
+proposed, and runs them (run_scenarios); nothing here runs a workflow. They are written as JSON, which the installation
+reads as it reads YAML and the plugin can read back, so a solution's scenarios are checked and proposed with it.
 """
 import json
 
 import schema_check
-import yaml_out
 from build_workflow import Report
 
 
@@ -113,6 +113,5 @@ def check(schema, given, known=None):
     return report
 
 
-def scenarios_yaml(given):
-    return ("# What the workflow has to do, as situations it is tried on before a change of it is applied. "
-            "Built with the agentric-os plugin.\n" + yaml_out.dump(scenarios_of(given)))
+def scenarios_json(given):
+    return json.dumps(scenarios_of(given), ensure_ascii=False, indent=2) + "\n"

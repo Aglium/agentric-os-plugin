@@ -104,7 +104,8 @@ access that may propose changes may also keep examples, mark reference ones and 
 A workflow may carry scenarios: situations it is tried on, each saying what starts a case, what the connected systems,
 the agents and the people answer, and what the case must and must never come to. The agent writes them with you from
 acceptance criteria you confirm, checks them against the schema (`check_scenarios`), writes them into a solution
-(`write_scenarios`) or proposes them as a draft (`propose_scenarios`), runs them on what is live or on a draft
+as JSON (`write_scenarios`; `propose_solution` then proposes them with their workflow) or proposes them as a draft
+(`propose_scenarios`), runs them on what is live or on a draft
 (`run_scenarios`; nothing is sent and no system is called, agents not scripted are asked for real at their cost), and
 shows you the run (`get_scenarios`, `get_scenario_run`): what passed, what did not and how it differs, what it cost.
 The installation applies a draft of a workflow only once its scenarios have passed on exactly that version. Applying

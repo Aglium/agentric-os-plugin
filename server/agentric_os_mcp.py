@@ -1785,8 +1785,9 @@ def check_scenarios(a):
 
 
 @tool("write_scenarios",
-      "Write a workflow's scenarios into a solution's folder as scenarios/<workflow key>.yaml, once check_scenarios "
-      "finds nothing that stops them. Gives what to put under the workflow's entry in solution.yaml (scenarios).",
+      "Write a workflow's scenarios into a solution's folder as scenarios/<workflow key>.json, once check_scenarios "
+      "finds nothing that stops them. Gives what to put under the workflow's entry in solution.yaml (scenarios); "
+      "propose_solution then proposes them with the workflow.",
       dict(BUILDING_CONTEXT, scenarios=SCENARIOS, workflow=dict(S, description="the workflow's key"),
            folder=dict(S, description="the solution's folder on this computer")),
       ["workflow", "scenarios", "folder"], read_only=False)
@@ -1796,8 +1797,8 @@ def write_scenarios(a):
         report.problem("workflow", "Say the workflow's key, such as orderPaid: the scenarios are kept under it")
     if report.problems:
         return schema_said(report.answer(written=[], said="Nothing was written: fix the problems first."))
-    name = "scenarios/%s.yaml" % a["workflow"]
-    written = write_files(a["folder"], {name: build_scenarios.scenarios_yaml(a["scenarios"])})
+    name = "scenarios/%s.json" % a["workflow"]
+    written = write_files(a["folder"], {name: build_scenarios.scenarios_json(a["scenarios"])})
     return schema_said(report.answer(written=written, forSolutionYaml={"caseTypes": [{"key": a["workflow"], "scenarios": name}]}))
 
 
@@ -1842,7 +1843,7 @@ def check_solution(a):
 
 @tool("write_solution",
       "Write solution.yaml into the solution's folder once check_solution finds nothing that stops it. A workflow's "
-      "scenarios are named under its entry (scenarios: scenarios/<key>.yaml, written by write_scenarios).",
+      "scenarios are named under its entry (scenarios: scenarios/<key>.json, written by write_scenarios).",
       SOLUTION_ARGS, ["folder", "solution"], read_only=False)
 def write_solution(a):
     known = known_here(None, None, a.get("connections"))
@@ -1857,8 +1858,9 @@ def write_solution(a):
       "connections, tables of rules, texts, agents and workflows (a new workflow in Test run, one the installation has "
       "stays in Test run or Live as it is), in the order they are to be applied, once check_solution and "
       "check_connection find nothing that stops it. A part the installation has exactly so already gets no draft and "
-      "is listed under unchanged. Calculations are proposed with propose_change (kind calculation), a workflow's "
-      "scenarios with propose_scenarios.",
+      "is listed under unchanged. A workflow's scenarios in JSON (write_scenarios) are proposed right after it; scenarios "
+      "in YAML are not read here: propose them with propose_scenarios. Calculations are proposed with propose_change "
+      "(kind calculation).",
       {"folder": SOLUTION_ARGS["folder"], "solution": SOLUTION_ARGS["solution"],
        "connections": {"type": "array", "items": {"type": "object"},
                        "description": "the solution's new or changed connections: [{description, routes}]"},
@@ -1888,10 +1890,10 @@ def propose_solution(a):
     drafts = []
     unchanged = []
 
-    def propose(kind, target, payload, what):
+    def propose(kind, target, payload, what, tenant=None):
         body = {"kind": kind, "target": target, "payload": payload, "note": a["note"]}
-        if payload.get("tenantId"):
-            body["tenantId"] = payload["tenantId"]
+        if payload.get("tenantId") or tenant:
+            body["tenantId"] = payload.get("tenantId") or tenant
         try:
             answer = change(call("POST", "/api/changes", body))
         except Refused as refused:
@@ -1902,6 +1904,7 @@ def propose_solution(a):
             raise
         drafts.append({"what": what, "draft": answer.get("id"), "problems": answer.get("problems") or []})
 
+    not_proposed = ["the calculation %s: propose_change kind calculation" % c["key"] for c in solution.get("calculations") or []]
     try:
         workflows_here = {(w.get("key"), w.get("tenantId")) for w in call("GET", "/api/case-types")}
     except Refused:
@@ -1940,15 +1943,21 @@ def propose_solution(a):
         if case_type.get("tenantId"):
             payload["tenantId"] = case_type["tenantId"]
         propose("workflow", case_type["key"], payload, "the workflow %s" % case_type["key"] + ("" if here else ", in Test run"))
+        if case_type.get("scenarios"):
+            scenarios, _ = build_solution.read_scenarios(folder, case_type["scenarios"])
+            if scenarios is None:
+                not_proposed.append("the scenarios of the workflow %s (%s), which are YAML: propose_scenarios with them"
+                                    % (case_type["key"], case_type["scenarios"]))
+            else:
+                propose("workflow-scenarios", case_type["key"], build_scenarios.scenarios_of(scenarios),
+                        "the scenarios of the workflow %s" % case_type["key"], case_type.get("tenantId"))
     return schema_said({"drafts": drafts, "applyInThisOrder": [d["what"] for d in drafts],
                         "unchanged": unchanged,
                         "said": ("The drafts are under Changes. Problems a draft names that another draft of this "
                                  "solution settles go away once that one is applied first, in this order." if drafts else
                                  "Nothing was proposed: the installation has all of it exactly so already.")
                                 + (" Left out, as the installation has them exactly so already: %s." % ", ".join(unchanged) if drafts and unchanged else ""),
-                        "notProposed": ["the calculation %s: propose_change kind calculation" % c["key"] for c in solution.get("calculations") or []]
-                                       + ["the scenarios of the workflow %s (%s): propose_scenarios with them" % (c["key"], c["scenarios"])
-                                          for c in solution.get("caseTypes") or [] if isinstance(c, dict) and c.get("scenarios")]})
+                        "notProposed": not_proposed})
 
 
 # --- MCP over stdio --------------------------------------------------------------------------------------------

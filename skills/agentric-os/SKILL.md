@@ -243,8 +243,10 @@ installation is reached (then the installation checks again when a draft is prop
   scenarios.schema.json (`schema` with `file: scenarios.schema.json`): `{scenarios: [{name, about, situation, world,
   expect}]}`, each with a name of its own and at least one thing under `expect`. Operations are named
   `connection.operation`; an agent not named under `world.agents` is asked for real; `mostCost` is in dollars.
-  `check_scenarios` until `ready`, then `write_scenarios` into the solution's folder (scenarios/<workflow key>.yaml,
-  named under the workflow's entry in solution.yaml as `scenarios`) or `propose_scenarios` as a draft.
+  `check_scenarios` until `ready`, then `write_scenarios` into the solution's folder (scenarios/<workflow key>.json,
+  named under the workflow's entry in solution.yaml as `scenarios`; `propose_solution` proposes them with the
+  workflow) or `propose_scenarios` as a draft. A scenarios file in YAML, written by hand, is taken as it is: the
+  solution's check only sees that it is there, and it is proposed on its own with `propose_scenarios`.
 - **A table of rules**: a plan of inputs (what each column looks at), outputs and rows; `check_rules` until `ready`,
   then `write_rules` into the solution's folder or `propose_rules`. A workflow's policy is such a table (`policy:
   true`) answering `verdict` (AUTO, NEEDS_APPROVAL or DENY) with a row for every command the workflow can send.
@@ -252,8 +254,9 @@ installation is reached (then the installation checks again when a draft is prop
   `write_workflow`, their scenarios with `write_scenarios`, its rules with `write_rules`, then `check_solution` and `write_solution`, and `propose_solution` to send
   it all as drafts, in the order they are to be applied. New workflows start in Test run (`shadow: true`); one the
   installation has keeps Test run or Live as it is. What the installation has exactly so already gets no draft and is
-  listed under `unchanged`: tell the person only what really changes. A workflow's scenarios are not among the drafts
-  (`notProposed`): propose them with `propose_scenarios`, and run them on the workflow's draft before it is applied.
+  listed under `unchanged`: tell the person only what really changes. A workflow's scenarios in JSON are proposed right after
+  it, so a new solution never lands without them; scenarios in YAML are listed under `notProposed`: propose them with
+  `propose_scenarios`. Run them on each workflow's draft before it is applied.
 
 Fix every problem a check gives; do not work around one. A problem names where it is and what to do.
 

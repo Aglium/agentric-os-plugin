@@ -611,24 +611,34 @@ class Solution(unittest.TestCase):
             here = {"agents": {"order-reader"}, "texts": {"order-thanks"}}
             self.assertIn("has no scenarios", json.dumps(build_solution.check(SCHEMA, folder, solution, here).warnings))
 
-            case_type["scenarios"] = "scenarios/order-thanks.yaml"
+            case_type["scenarios"] = "scenarios/order-thanks.json"
             self.assertIn("are not in", json.dumps(build_solution.check(SCHEMA, folder, solution, here).problems))
             os.makedirs(os.path.join(folder, "scenarios"))
-            with open(os.path.join(folder, "scenarios", "order-thanks.yaml"), "w") as f:
-                f.write(build_scenarios.scenarios_yaml(SCENARIOS))
+            with open(os.path.join(folder, "scenarios", "order-thanks.json"), "w") as f:
+                f.write(build_scenarios.scenarios_json(SCENARIOS))
             report = build_solution.check(SCHEMA, folder, solution, here)
             self.assertEqual([], report.problems, report.problems)
-            self.assertIn("check_scenarios", json.dumps(report.warnings))
+            self.assertNotIn("scenario", json.dumps(report.warnings))
 
-            # a file in JSON (which YAML also is) is read and checked here
+            # a JSON file is checked whole, against what the installation has
             wrong = copy.deepcopy(SCENARIOS)
             wrong["scenarios"][0]["world"]["connections"][0]["operation"] = "shop.order.get"
-            with open(os.path.join(folder, "scenarios", "order-thanks.yaml"), "w") as f:
+            with open(os.path.join(folder, "scenarios", "order-thanks.json"), "w") as f:
                 json.dump(wrong, f)
             known = dict(here, connections={"orders": {"order.get": "read", "order.cancel": "command"}})
             self.assertIn("“shop”, which is not there", json.dumps(build_solution.check(SCHEMA, folder, solution, known).problems,
                                                                     ensure_ascii=False))
+            with open(os.path.join(folder, "scenarios", "order-thanks.json"), "w") as f:
+                f.write("scenarios:\n  - name: x\n")
+            self.assertIn("not readable JSON", json.dumps(build_solution.check(SCHEMA, folder, solution, here).problems))
 
+            # a YAML file is taken as it is, only checked for being there, and said to be proposed on its own
+            with open(os.path.join(folder, "scenarios", "order-thanks.yaml"), "w") as f:
+                f.write("scenarios:\n  - name: A paid order is thanked for\n")
+            case_type["scenarios"] = "scenarios/order-thanks.yaml"
+            report = build_solution.check(SCHEMA, folder, solution, here)
+            self.assertEqual([], report.problems, report.problems)
+            self.assertIn("propose_scenarios", json.dumps(report.warnings))
 
 SCENARIOS = {"scenarios": [
     {"name": "A paid order is thanked for",
@@ -707,12 +717,10 @@ class Scenarios(unittest.TestCase):
         self.assertIn("only the first of them is ever taken", warned)
         self.assertIn("only reads", warned)
 
-    def test_written_as_yaml_with_words_yaml_would_misread_quoted(self):
-        written = build_scenarios.scenarios_yaml(SCENARIOS)
-        self.assertTrue(written.startswith("# What the workflow has to do"))
-        self.assertIn('subjectId: "7"', written)
-        self.assertIn("- name: A paid order is thanked for", written)
-
+    def test_written_as_json_that_reads_back_as_given(self):
+        written = build_scenarios.scenarios_json(SCENARIOS)
+        self.assertEqual(SCENARIOS, json.loads(written))
+        self.assertEqual(SCENARIOS, json.loads(build_scenarios.scenarios_json(SCENARIOS["scenarios"])))
 
 if __name__ == "__main__":
     unittest.main()

@@ -386,6 +386,39 @@ class SolutionProposed(unittest.TestCase):
             self.assertNotIn("shadow", workflows["here"])
             self.assertTrue(workflows["new"]["shadow"])
 
+    def test_a_workflows_scenarios_are_proposed_with_it_and_yaml_ones_are_said_to_be_left(self):
+        scenarios = {"scenarios": [{"name": "Paid", "situation": {"event": {"type": "order.paid"}}, "expect": {"ends": "done"}}]}
+        with tempfile.TemporaryDirectory() as folder:
+            os.makedirs(os.path.join(folder, "workflows"))
+            os.makedirs(os.path.join(folder, "scenarios"))
+            with open(os.path.join(folder, "workflows", "w.bpmn20.xml"), "w") as f:
+                f.write("<definitions/>")
+            with open(os.path.join(folder, "scenarios", "paid.json"), "w") as f:
+                json.dump(scenarios, f)
+            with open(os.path.join(folder, "scenarios", "old.yaml"), "w") as f:
+                f.write("scenarios:\n  - name: Paid\n")
+            solution = {"solution": "s", "caseTypes": [
+                {"key": "paid", "processKey": "w", "process": "workflows/w.bpmn20.xml", "scenarios": "scenarios/paid.json", "tenantId": "t1"},
+                {"key": "old", "processKey": "w", "process": "workflows/w.bpmn20.xml", "scenarios": "scenarios/old.yaml"}]}
+            posted = []
+
+            def call(method, path, body=None, query=None):
+                if method == "POST" and path == "/api/changes":
+                    posted.append(body)
+                    return {"id": "d%d" % len(posted)}
+                return []
+
+            check = mock.patch.object(server.build_solution, "check", return_value=mock.Mock(problems=[]))
+            with check, mock.patch.object(server, "call", side_effect=call), mock.patch.object(server, "schema_said", side_effect=lambda x: x):
+                said = server.propose_solution({"folder": folder, "solution": solution, "note": "why"})
+        self.assertEqual([(b["kind"], b["target"]) for b in posted],
+                         [("workflow", "paid"), ("workflow-scenarios", "paid"), ("workflow", "old")])
+        self.assertEqual(posted[1]["payload"], scenarios)
+        self.assertEqual(posted[1]["tenantId"], "t1")
+        self.assertIn("the scenarios of the workflow paid", said["applyInThisOrder"])
+        self.assertIn("old.yaml", json.dumps(said["notProposed"]))
+        self.assertIn("propose_scenarios", json.dumps(said["notProposed"]))
+
     def test_a_conflict_that_is_not_about_sameness_is_still_said(self):
         with tempfile.TemporaryDirectory() as folder:
             os.makedirs(os.path.join(folder, "texts"))

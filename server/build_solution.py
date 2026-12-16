@@ -2,7 +2,7 @@
 and writes solution.yaml from it.
 
 The solution is given as data shaped like solution.yaml; its workflows, rules and texts are files of the folder
-(workflows written by write_workflow, their scenarios by write_scenarios). Everything it names has to be there: a file, the process of the key it says,
+(workflows written by write_workflow, their scenarios by write_scenarios, in JSON). Everything it names has to be there: a file, the process of the key it says,
 a table of rules its policy names, an agent, a text or a connection's operation a workflow or an agent uses.
 """
 import json
@@ -219,29 +219,40 @@ def check(schema, folder, solution, known=None):
     return report
 
 
-def check_scenarios_file(schema, report, folder, case_type, known):
-    """The scenarios file a workflow of the solution names: there, and right when the plugin can read it (JSON). A file
-    in YAML is checked by the installation when it installs the solution; the plugin writes YAML but does not read it."""
-    where = "caseTypes[%s]" % case_type["key"]
-    name = str(case_type["scenarios"])
-    path = os.path.join(folder, *name.split("/"))
+def read_scenarios(folder, name):
+    """A workflow's scenarios file of a solution: (its scenarios, None) when it is JSON, (None, None) when it is YAML,
+    which the plugin does not read, or (None, what is wrong) when it is missing, unreadable or empty."""
+    path = os.path.join(os.path.abspath(os.path.expanduser(folder)), *str(name).split("/"))
     if not os.path.isfile(path):
-        report.problem(where, "names the scenarios %s, which are not in %s" % (name, folder))
-        return
+        return None, "names the scenarios %s, which are not in %s" % (name, folder)
     try:
         with open(path, encoding="utf-8-sig") as f:
             text = f.read()
     except (OSError, UnicodeDecodeError) as error:
-        report.problem(where, "the scenarios %s cannot be read: %s" % (name, error))
-        return
+        return None, "the scenarios %s cannot be read: %s" % (name, error)
     if not text.strip():
-        report.problem(where, "the scenarios %s are empty" % name)
-        return
+        return None, "the scenarios %s are empty" % name
     try:
-        scenarios = json.loads(text)
+        return json.loads(text), None
     except ValueError:
-        report.warn(where, "the scenarios %s are YAML, which the plugin writes but does not read back: check them as data "
-                           "with check_scenarios; the installation checks the file again when it installs the solution" % name)
+        if str(name).lower().endswith(".json"):
+            return None, "the scenarios %s are not readable JSON: write them again with write_scenarios" % name
+        return None, None
+
+
+def check_scenarios_file(schema, report, folder, case_type, known):
+    """The scenarios file a workflow of the solution names: there, and right. One in JSON (write_scenarios) is checked
+    whole; one in YAML only for being there, as the plugin does not read YAML: the installation checks it."""
+    where = "caseTypes[%s]" % case_type["key"]
+    name = str(case_type["scenarios"])
+    scenarios, wrong = read_scenarios(folder, name)
+    if wrong:
+        report.problem(where, wrong)
+        return
+    if scenarios is None:
+        report.warn(where, "the scenarios %s are YAML, which the plugin does not read: they are checked by the "
+                           "installation, and not proposed with the solution; propose them with propose_scenarios, "
+                           "or write them again as JSON with write_scenarios" % name)
         return
     found = build_scenarios.check(schema, scenarios, {k: v for k, v in known.items() if v is not None})
     for problem in found.problems:
