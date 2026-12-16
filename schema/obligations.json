@@ -52,6 +52,30 @@
       "goneThroughWhen": "the system answers UNAVAILABLE at that step"
     },
     {
+      "kind": "stopped",
+      "detail": "NOT_CALCULATED, NOT_BALANCED, or DENIED for a step whose values a person checks",
+      "of": "a calculate step: each way it can stop that nothing catches",
+      "holds": true,
+      "said": "the calculation not being worked out, not adding up, or its values declined, which nothing in the workflow catches, so the case goes to a person",
+      "goneThroughWhen": "the step stops so and the case goes to a person"
+    },
+    {
+      "kind": "agentRead",
+      "detail": "<connection>.<operation>:refused or <connection>.<operation>:unavailable",
+      "of": "a runAgent or handleCase step: each read its agent, the agent's helpers and its checker may make by themselves",
+      "holds": true,
+      "said": "the system refusing that read, or not answering it, while the agent works: it is told so and goes on with what it has",
+      "goneThroughWhen": "the system refuses that read (NOT_FOUND or REJECTED), or answers UNAVAILABLE, while the step runs"
+    },
+    {
+      "kind": "agentAction",
+      "detail": "<connection>.<operation>:refused, :unavailable, or :approved, :declined, :unanswered where the approval rules may hold it",
+      "of": "a runAgent or handleCase step: each action its agent and the agent's helpers may take by themselves",
+      "holds": true,
+      "said": "the system refusing that action or not answering it, and, where the approval rules may hold it, a person approving it, declining it or nobody answering",
+      "goneThroughWhen": "the agent's action at that step is refused, not answered, approved, declined, or waits for a person"
+    },
+    {
       "kind": "approval",
       "detail": "approved, declined or unanswered",
       "of": "a callConnector step whose action the approval rules may hold for a person",

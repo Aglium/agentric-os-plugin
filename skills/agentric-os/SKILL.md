@@ -187,10 +187,17 @@ that matter, before it goes live. So every new workflow and every change of one 
      says how the case ends (`ends`, `outcome`) or whether it opens (`opens`) counts as checking them. One ordinary
      scenario covers many situations; then one per refusal, decline, unanswered approval and agent's outcome. Give
      `check_scenarios` the `workflow` (or `changeId`) so it warns about an id the workflow does not have.
+   - What an agent meets by itself is listed step by step (`notCheckedOfAgents`): a read it, its helpers or its
+     checker make that is refused or gets no answer (`agentRead`), and an action it takes that is refused, gets no
+     answer, or is approved, declined or left unanswered by a person (`agentAction`). Cover them with scenarios where
+     the agent makes that read or takes that action and `world.connections` (or `people.approvals`) answers so; such a
+     scenario covers only the steps that ran in it. A calculation that stops with an error nothing catches (`stopped`:
+     not calculated, not balanced, denied by a person) is covered by a scenario where it does.
    - A situation no scenario can reach (the real system going down in a way no answer shows, a step put together of
      blocks): say so to the user. Marking it as one only a live run can show is a person's decision, never yours: an
      access token is refused. Somebody with the right “Applies changes despite scenarios” marks it in the Control
-     Center, saying why; name who (`get_obligations` says it).
+     Center, saying why; name who (`get_obligations` says it). A mark whose situation the workflow no longer has is
+     gone (`marksGone`, with what it said and why it was made): tell the user.
    `check_scenarios` until `ready`, then `propose_scenarios` (or `write_scenarios` into a solution).
    Scenarios you write are suggestions: only scenarios a person approved hold a change back. The user, or whoever
    holds the role “Approves scenarios”, reads each one and approves it in the Control Center (or `approve_scenarios`,

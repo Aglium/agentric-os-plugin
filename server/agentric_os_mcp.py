@@ -1482,7 +1482,12 @@ def obligations_said(w):
     lead = {"workflow": w.get("workflowName") or w.get("workflow"), "said": w.get("said") or counts.get("said")}
     if w.get("tenantId"):
         lead["tenantId"] = w["tenantId"]
-    lead["notChecked"] = [brief(o) for o in rows if o.get("state") == "not checked"]
+    open_rows = [o for o in rows if o.get("state") == "not checked"]
+    # what the workflow draws comes one by one; what an agent may read or do by itself, step by step
+    lead["notChecked"] = [brief(o) for o in open_rows if o.get("kind") not in AGENTS_OWN]
+    by_agents = agents_own(o for o in open_rows if o.get("kind") in AGENTS_OWN)
+    if by_agents:
+        lead["notCheckedOfAgents"] = by_agents
     lead["checked"] = [brief(o) for o in rows if o.get("state") == "checked"]
     lead["onlyLive"] = [dict(brief(o), **{k: v for k, v in (o.get("liveOnly") or {}).items() if k in ("why", "by")})
                         for o in rows if o.get("state") == "only live"]
@@ -1494,11 +1499,38 @@ def obligations_said(w):
         lead["shownOnly"] = "%d more %s only shown and never hold%s a change back: %s" % (
             len(shown), "is" if len(shown) == 1 else "are", "s" if len(shown) == 1 else "",
             ", ".join("%s %d" % (k, n) for k, n in sorted(kinds.items(), key=lambda kn: (-kn[1], kn[0]))))
-    for k in ("findings", "marksGone"):
-        if w.get(k):
-            lead[k] = w[k]
+    if w.get("findings"):
+        lead["findings"] = w["findings"]
+    gone = [g for g in w.get("marksGone") or [] if g]
+    if gone:
+        lead["marksGone"] = [
+            "“%s” was marked as one only a live run can show%s%s; the workflow no longer has it, so the mark is gone"
+            % (g.get("said") or g.get("id"), ", because " + g["why"] if g.get("why") else "", " (%s)" % g["by"] if g.get("by") else "")
+            if isinstance(g, dict) else str(g) for g in gone]
     lead.update({k: v for k, v in w.items() if k not in lead and k not in ("obligations", "workflowName", "findings", "marksGone")})
     return lead
+
+
+# situations an agent, its helpers and its checker meet by what they read and do themselves, not drawn as steps
+AGENTS_OWN = ("agentRead", "agentAction")
+
+
+def agents_own(rows):
+    """Situations an agent meets by itself, step by step: each step with the operations it may read or act through and
+    the ids of what is not checked, so a scenario can name them under expect.covers."""
+    steps = {}
+    for o in rows:
+        step = steps.setdefault(o.get("stepName") or o.get("step") or "?", {"reads": [], "actions": []})
+        step["reads" if o.get("kind") == "agentRead" else "actions"].append(o.get("id"))
+    said = []
+    for name, found in steps.items():
+        entry = {"step": name, "situations": len(found["reads"]) + len(found["actions"])}
+        if found["reads"]:
+            entry["reads"] = found["reads"]
+        if found["actions"]:
+            entry["actions"] = found["actions"]
+        said.append(entry)
+    return said
 
 
 def open_count(w):
@@ -1519,10 +1551,13 @@ def unchecked_said(workflows):
     for w in open_ones:
         counts = w.get("counts") or {}
         holding = counts.get("holding")
-        parts.append("%d%s situation%s the workflow “%s” is obliged to have checked %s not checked by approved scenarios"
+        own = sum(1 for o in w.get("obligations") or [] if isinstance(o, dict) and o.get("state") == "not checked"
+                  and o.get("kind") in AGENTS_OWN)
+        parts.append("%d%s situation%s the workflow “%s” is obliged to have checked %s not checked by approved scenarios%s"
                      % (open_count(w), " of the %d" % holding if isinstance(holding, int) else "",
                         "" if open_count(w) == 1 and not isinstance(holding, int) else "s",
-                        w.get("workflowName") or w.get("workflow"), "is" if open_count(w) == 1 else "are"))
+                        w.get("workflowName") or w.get("workflow"), "is" if open_count(w) == 1 else "are",
+                        " (%d of them what an agent reads or does by itself)" % own if own else ""))
     who = who_holds("applyDespite")
     return ("Not ready to go live: %s. Only a live run would show what happens in them. Offer the user to write "
             "scenarios that go through them (their ids under expect.covers; get_obligations lists them), run them and "
