@@ -2,14 +2,16 @@
 and writes solution.yaml from it.
 
 The solution is given as data shaped like solution.yaml; its workflows, rules and texts are files of the folder
-(workflows written by write_workflow). Everything it names has to be there: a file, the process of the key it says,
+(workflows written by write_workflow, their scenarios by write_scenarios). Everything it names has to be there: a file, the process of the key it says,
 a table of rules its policy names, an agent, a text or a connection's operation a workflow or an agent uses.
 """
+import json
 import os
 import re
 import xml.etree.ElementTree as ElementTree
 
 import schema_check
+import build_scenarios
 import yaml_out
 from build_workflow import Report, runs_again
 
@@ -166,6 +168,12 @@ def check(schema, folder, solution, known=None):
                            % (case_type["policy"], "" if known.get("rules") is None else " and the installation does not have"))
         if not case_type.get("shadow"):
             report.warn(where, "is not in Test run (shadow: true): a new workflow starts there, and goes Live as its own later change")
+        if case_type.get("scenarios"):
+            check_scenarios_file(schema, report, folder, case_type,
+                                 {"connections": connections, "agents": agents if known.get("agents") is not None else None})
+        else:
+            report.warn(where, "has no scenarios: nothing shows that a change of it still does what it must. Write the "
+                               "situations it has to handle (write_scenarios) and name the file under scenarios")
         if not case_type.get("startOn") and not case_type.get("schedule") and case_type["key"] not in run_by_others:
             report.warn(where, "starts on no event and at no time, and no workflow of the solution runs it: nothing will "
                                "open a case of it")
@@ -209,6 +217,35 @@ def check(schema, folder, solution, known=None):
                 if connection not in connections:
                     report.problem(where, "a step calls the connection “%s”, which is not there" % connection)
     return report
+
+
+def check_scenarios_file(schema, report, folder, case_type, known):
+    """The scenarios file a workflow of the solution names: there, and right when the plugin can read it (JSON). A file
+    in YAML is checked by the installation when it installs the solution; the plugin writes YAML but does not read it."""
+    where = "caseTypes[%s]" % case_type["key"]
+    name = str(case_type["scenarios"])
+    path = os.path.join(folder, *name.split("/"))
+    if not os.path.isfile(path):
+        report.problem(where, "names the scenarios %s, which are not in %s" % (name, folder))
+        return
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            text = f.read()
+    except (OSError, UnicodeDecodeError) as error:
+        report.problem(where, "the scenarios %s cannot be read: %s" % (name, error))
+        return
+    if not text.strip():
+        report.problem(where, "the scenarios %s are empty" % name)
+        return
+    try:
+        scenarios = json.loads(text)
+    except ValueError:
+        report.warn(where, "the scenarios %s are YAML, which the plugin writes but does not read back: check them as data "
+                           "with check_scenarios; the installation checks the file again when it installs the solution" % name)
+        return
+    found = build_scenarios.check(schema, scenarios, {k: v for k, v in known.items() if v is not None})
+    for problem in found.problems:
+        report.problem(where, "the scenarios %s: %s (%s)" % (name, problem["what"], problem["where"]))
 
 
 def agents_in_order(agents):

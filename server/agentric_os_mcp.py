@@ -985,10 +985,35 @@ def get_change(a):
       "a person does what it says on each case); read how many and what it costs first with `GET "
       "/api/changes/{id}/ask-again` (read_api). For a change of a connection's files, a program of it that was "
       "running is started again on the new files by itself; `program` in the answer says what became of it and what, "
-      "if anything, a person has to do.",
-      {"id": S, "askAgain": B}, ["id"], read_only=False, destructive=True)
+      "if anything, a person has to do. A draft of a workflow that has scenarios (or of the rules, texts, agents, "
+      "calculations or connections it names) is refused until its scenarios have passed on exactly what it would make "
+      "live: run_scenarios with its changeId first. `despite` applies it anyway, with the reason kept in history: only "
+      "on the user's explicit word for this draft after they saw what failed, and only a person with the right may do "
+      "it (an access token never can).",
+      {"id": S, "askAgain": B,
+       "despite": dict(S, description="only on the user's explicit word: why it is applied although its scenarios did "
+                                      "not pass, in their words; kept in history")},
+      ["id"], read_only=False, destructive=True)
 def apply_change(a):
-    applied = change(call("POST", "/api/changes/%s/apply" % quote(a["id"]), {"askAgain": bool(a.get("askAgain"))}))
+    body = {"askAgain": bool(a.get("askAgain"))}
+    if a.get("despite") is not None:
+        if not str(a["despite"]).strip():
+            raise Refused("Nothing was applied: applying despite scenarios that did not pass needs the reason, in the "
+                          "user's words; it is kept in history.")
+        body["despite"] = str(a["despite"]).strip()
+    try:
+        applied = change(call("POST", "/api/changes/%s/apply" % quote(a["id"]), body))
+    except Refused as refused:
+        if refused.status == 403 and body.get("despite"):
+            raise Refused("Nothing was applied. Applying a draft although its scenarios did not pass is a person's "
+                          "decision, never an access token's: a person with the right to override applies it in the "
+                          "Control Center under Changes, with the reason. Or fix the workflow until its scenarios pass "
+                          "(run_scenarios). The installation said: %s" % refused, refused.status, refused.answer)
+        if refused.status == 422 and "scenario" in str(refused).lower() and not body.get("despite"):
+            raise Refused("%s. Run the scenarios on this draft (run_scenarios with its changeId) and fix it until they "
+                          "pass; whether to apply it despite them is the user's decision, with a reason." % refused,
+                          refused.status, refused.answer)
+        raise
     if isinstance(applied, dict) and applied.get("kind") == "connection" and applied.get("status") == "APPLIED" \
             and not applied.get("removes"):
         try:
@@ -1225,6 +1250,103 @@ def stop_exam(a):
     return exam(call("POST", "/api/exams/%s/stop" % quote(a["id"])))
 
 
+# scenarios: what a workflow has to do, as situations it is tried on; a draft of it is applied only once they pass
+
+SCENARIO_STATES = {
+    "none": "has no scenarios: nothing shows that a change of it still does what it must; write them first "
+            "(propose_scenarios)",
+    "not run": "has scenarios that were never run on what is live: run_scenarios",
+    "out of date": "was changed, or its scenarios were, since they were last run: run_scenarios to know where it stands",
+    "passed": "does what its scenarios say, on the version that is live",
+    "failed": "does not do what its scenarios say on the version that is live: read the run (get_scenario_run)",
+}
+
+
+def scenario_result(result):
+    """One scenario of a run with what a person reads first: whether it came out as expected, what was said and how it
+    differs, what it cost; the steps the case went through after."""
+    if not isinstance(result, dict):
+        return result
+    first = ("name", "passed", "said", "differences", "ends", "outcome", "cost")
+    lead = {k: result[k] for k in first if k in result}
+    lead.update({k: v for k, v in result.items() if k not in lead})
+    return lead
+
+
+def scenario_run(answer):
+    """A run of a workflow's scenarios with what matters first: passed or not, in the installation's words, what it
+    cost; the scenarios that did not come out as expected ahead of those that did."""
+    if not isinstance(answer, dict) or "results" not in answer:
+        return answer
+    n, failed = answer.get("scenarios"), answer.get("failed")
+    lead = {"run": answer.get("said") or ("passed: all %s scenarios came out as expected" % n if answer.get("passed")
+                                          else "did not pass: %s of %s scenarios did not come out as expected" % (failed, n)),
+            "passed": answer.get("passed"), "workflow": answer.get("workflowName") or answer.get("workflow"),
+            "version": answer.get("version"), "spent": answer.get("spent")}
+    if answer.get("changeId"):
+        lead["onDraft"] = answer["changeId"]
+    results = [scenario_result(r) for r in answer.get("results") or []]
+    lead["results"] = [r for r in results if isinstance(r, dict) and not r.get("passed")] + \
+                      [r for r in results if not (isinstance(r, dict) and not r.get("passed"))]
+    lead.update({k: v for k, v in answer.items() if k not in lead and k != "said"})
+    return lead
+
+
+@tool("get_scenarios",
+      "A workflow's scenarios: the situations it is tried on and what the case has to come to in each, and where it "
+      "stands: none, not run, out of date, passed or failed, with the installation's words and its last runs.",
+      {"workflow": dict(S, description="workflow key")}, ["workflow"])
+def get_scenarios(a):
+    answer = call("GET", "/api/case-types/%s/scenarios" % quote(a["workflow"]))
+    if not isinstance(answer, dict):
+        return answer
+    lead = {"workflow": answer.get("workflowName") or answer.get("workflow"), "state": answer.get("state"),
+            "said": answer.get("said") or SCENARIO_STATES.get(answer.get("state"))}
+    if answer.get("state") in SCENARIO_STATES and answer.get("said"):
+        lead["meaning"] = SCENARIO_STATES[answer["state"]]
+    lead.update({k: v for k, v in answer.items() if k not in lead})
+    return lead
+
+
+@tool("run_scenarios",
+      "Run a workflow's scenarios, on a copy rolled back afterwards: nothing is sent and no system is called, every "
+      "answer comes from the scenario; agents the scenario does not script are asked for real, at what they cost. With "
+      "`changeId`, on what that draft would make live (each workflow it changes that has scenarios); a draft is applied "
+      "only once its run passed. With `workflow`, on what is live now. Show the user the run as it comes: what passed, "
+      "what did not and how it differs, what it cost. Never say a workflow works without such a run. Needs an access "
+      "that may propose changes.",
+      {"changeId": S, "workflow": dict(S, description="workflow key, to run on what is live")}, read_only=False)
+def run_scenarios(a):
+    if a.get("changeId"):
+        answer = call("POST", "/api/changes/%s/scenarios/run" % quote(a["changeId"]), {})
+        if isinstance(answer, dict) and isinstance(answer.get("workflows"), list):
+            lead = {"run": answer.get("said"), "passed": answer.get("passed"), "spent": answer.get("spent"),
+                    "changeId": answer.get("changeId"), "workflows": [scenario_run(w) for w in answer["workflows"]]}
+            lead.update({k: v for k, v in answer.items() if k not in lead and k != "said"})
+            return lead
+        return answer
+    if not a.get("workflow"):
+        raise Refused("Say which draft to run the scenarios on (changeId), or which workflow to run them on as it is "
+                      "live (workflow).")
+    try:
+        return scenario_run(call("POST", "/api/case-types/%s/scenarios/run" % quote(a["workflow"]), {}))
+    except Refused as refused:
+        if refused.status == 409:
+            raise Refused("The workflow “%s” has no scenarios to run. Write them first: agree with the user what it has "
+                          "to do in which situation, then check_scenarios and propose_scenarios. (%s)"
+                          % (a["workflow"], refused), refused.status, refused.answer)
+        raise
+
+
+@tool("get_scenario_run",
+      "One run of a workflow's scenarios (its id from run_scenarios or get_scenarios): passed or not, and for each "
+      "scenario what was said, how it differs from what was expected, the steps the case went through, the actions it "
+      "took and the approvals it asked, and what it cost.",
+      {"id": S}, ["id"])
+def get_scenario_run(a):
+    return scenario_run(call("GET", "/api/scenario-runs/%s" % quote(a["id"])))
+
+
 @tool("read_api",
       "Read anything else the installation's HTTP API offers (GET only), e.g. /api/knowledge/{place}/entries or "
       "/api/results?days=7. Use the specific tools first.",
@@ -1244,6 +1366,7 @@ def read_api(a):
 import build_calculation  # noqa: E402
 import build_connection  # noqa: E402
 import build_rules  # noqa: E402
+import build_scenarios  # noqa: E402
 import build_solution  # noqa: E402
 import build_workflow  # noqa: E402
 import schema_files  # noqa: E402
@@ -1281,7 +1404,7 @@ def write_files(folder, written):
 @tool("schema",
       "What a configuration may say, as the installation runs it (or as this plugin carries it when no installation "
       "is reached): its version and its files. Give `file` to read one, such as blocks.json, workflow.json, "
-      "solution.schema.json, connector.schema.json, connector-contract.json, runner.json. Building tools use it "
+      "solution.schema.json, scenarios.schema.json, connector.schema.json, connector-contract.json, runner.json. Building tools use it "
       "themselves; read it to understand what can be built.",
       {"file": dict(S, description="a file the schema lists; left out: what the schema holds")})
 def schema(a):
@@ -1637,6 +1760,68 @@ def write_calculation(a):
     return schema_said(report.answer(written=written, forSolutionYaml={"calculations": [entry]}))
 
 
+SCENARIOS = {"type": "object", "description": "the workflow's scenarios shaped like scenarios.schema.json: {scenarios: "
+             "[{name, about, situation: {event: {type, subjectType, subjectId, tenantId, payload}, later: [event]}, world: "
+             "{connections: [{operation: connection.operation, when, afterAction, answer | refused: {status, message}}], "
+             "agents: {key: {real: true} | {decides: {outcome, summary, reply, commands, claimed} or a list of them}}, "
+             "people: {approvals: {operation: approve | decline}, answers: [...]}}, expect: {ends: done | person | waiting "
+             "| failed, outcome, actionsDone: [{operation, arguments}], neverDone, approvalsAsked, values, mostCost (dollars)}}]}"}
+
+
+def scenarios_known(a):
+    known = known_here(a.get("solution"), a.get("folder"), a.get("connections"))
+    return {k: known[k] for k in ("connections", "agents") if k in known}
+
+
+@tool("check_scenarios",
+      "Check a workflow's scenarios before they are written or proposed: against the schema, every scenario with a name "
+      "of its own and at least one thing the case has to come to, no operation that both answers and refuses, nothing "
+      "that has to be done and must never be done, and every connection, operation and agent named one the installation "
+      "or the solution has. Write scenarios from the acceptance criteria the user confirmed, one or more per row.",
+      dict(BUILDING_CONTEXT, scenarios=SCENARIOS), ["scenarios"])
+def check_scenarios(a):
+    known = scenarios_known(a)
+    return schema_said(build_scenarios.check(SCHEMA, a["scenarios"], known).answer(checkedNames=sorted(known)))
+
+
+@tool("write_scenarios",
+      "Write a workflow's scenarios into a solution's folder as scenarios/<workflow key>.yaml, once check_scenarios "
+      "finds nothing that stops them. Gives what to put under the workflow's entry in solution.yaml (scenarios).",
+      dict(BUILDING_CONTEXT, scenarios=SCENARIOS, workflow=dict(S, description="the workflow's key"),
+           folder=dict(S, description="the solution's folder on this computer")),
+      ["workflow", "scenarios", "folder"], read_only=False)
+def write_scenarios(a):
+    report = build_scenarios.check(SCHEMA, a["scenarios"], scenarios_known(a))
+    if not re.match(r"^[A-Za-z][A-Za-z0-9_-]*$", str(a.get("workflow") or "")):
+        report.problem("workflow", "Say the workflow's key, such as orderPaid: the scenarios are kept under it")
+    if report.problems:
+        return schema_said(report.answer(written=[], said="Nothing was written: fix the problems first."))
+    name = "scenarios/%s.yaml" % a["workflow"]
+    written = write_files(a["folder"], {name: build_scenarios.scenarios_yaml(a["scenarios"])})
+    return schema_said(report.answer(written=written, forSolutionYaml={"caseTypes": [{"key": a["workflow"], "scenarios": name}]}))
+
+
+@tool("propose_scenarios",
+      "Propose a workflow's new or changed scenarios to the installation as a draft, once check_scenarios finds nothing "
+      "that stops them. Scenarios the user confirmed are never changed to make a run pass: changing what a workflow has "
+      "to do is its own draft, proposed only on the user's word, with the reason in the note. To take a workflow's "
+      "scenarios away: propose_change kind workflow-scenarios with remove.",
+      {"workflow": dict(S, description="the workflow's key"), "scenarios": SCENARIOS,
+       "note": dict(S, description="why, in words the person who applies it will read"),
+       "tenantId": S},
+      ["workflow", "scenarios", "note"], read_only=False)
+def propose_scenarios(a):
+    report = build_scenarios.check(SCHEMA, a["scenarios"], scenarios_known({}))
+    if report.problems:
+        return schema_said(report.answer(said="Not proposed: fix the problems first."))
+    body = {"kind": "workflow-scenarios", "target": a["workflow"],
+            "payload": build_scenarios.scenarios_of(a["scenarios"]), "note": a["note"]}
+    if a.get("tenantId"):
+        body["tenantId"] = a["tenantId"]
+    return schema_said(report.answer(draft=change(call("POST", "/api/changes", body)),
+                                     next="run_scenarios with the draft's id shows how the workflow does on them"))
+
+
 SOLUTION_ARGS = {
     "folder": dict(S, description="the solution's folder on this computer: solution.yaml goes there, the files it names are there"),
     "solution": {"type": "object", "description": "the solution shaped like solution.yaml (solution.schema.json)"},
@@ -1648,14 +1833,16 @@ SOLUTION_ARGS = {
       "Check a whole solution in its folder the way the installation will install it: solution.yaml against the "
       "schema, every file it names there, each workflow's process the key it says, every agent, text, table of rules, "
       "calculation and connection's operation that a workflow or an agent names one the solution or the installation "
-      "has, reads given to agents as tools and commands as commands.", SOLUTION_ARGS, ["folder", "solution"])
+      "has, reads given to agents as tools and commands as commands, and each workflow's scenarios file "
+      "(caseTypes[].scenarios) there.", SOLUTION_ARGS, ["folder", "solution"])
 def check_solution(a):
     known = known_here(None, None, a.get("connections"))
     return schema_said(build_solution.check(SCHEMA, a["folder"], a["solution"], known).answer(checkedAgainst=sorted(known)))
 
 
 @tool("write_solution",
-      "Write solution.yaml into the solution's folder once check_solution finds nothing that stops it.",
+      "Write solution.yaml into the solution's folder once check_solution finds nothing that stops it. A workflow's "
+      "scenarios are named under its entry (scenarios: scenarios/<key>.yaml, written by write_scenarios).",
       SOLUTION_ARGS, ["folder", "solution"], read_only=False)
 def write_solution(a):
     known = known_here(None, None, a.get("connections"))
@@ -1670,7 +1857,8 @@ def write_solution(a):
       "connections, tables of rules, texts, agents and workflows (a new workflow in Test run, one the installation has "
       "stays in Test run or Live as it is), in the order they are to be applied, once check_solution and "
       "check_connection find nothing that stops it. A part the installation has exactly so already gets no draft and "
-      "is listed under unchanged. Calculations are proposed with propose_change (kind calculation).",
+      "is listed under unchanged. Calculations are proposed with propose_change (kind calculation), a workflow's "
+      "scenarios with propose_scenarios.",
       {"folder": SOLUTION_ARGS["folder"], "solution": SOLUTION_ARGS["solution"],
        "connections": {"type": "array", "items": {"type": "object"},
                        "description": "the solution's new or changed connections: [{description, routes}]"},
@@ -1758,7 +1946,9 @@ def propose_solution(a):
                                  "solution settles go away once that one is applied first, in this order." if drafts else
                                  "Nothing was proposed: the installation has all of it exactly so already.")
                                 + (" Left out, as the installation has them exactly so already: %s." % ", ".join(unchanged) if drafts and unchanged else ""),
-                        "notProposed": ["the calculation %s: propose_change kind calculation" % c["key"] for c in solution.get("calculations") or []]})
+                        "notProposed": ["the calculation %s: propose_change kind calculation" % c["key"] for c in solution.get("calculations") or []]
+                                       + ["the scenarios of the workflow %s (%s): propose_scenarios with them" % (c["key"], c["scenarios"])
+                                          for c in solution.get("caseTypes") or [] if isinstance(c, dict) and c.get("scenarios")]})
 
 
 # --- MCP over stdio --------------------------------------------------------------------------------------------

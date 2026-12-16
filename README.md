@@ -101,6 +101,16 @@ anywhere and stops at the installation's limit for one exam. A check takes the r
 ones, or the cases named, and reads what each case read back then or, if asked, the systems as they are now. An
 access that may propose changes may also keep examples, mark reference ones and run exams.
 
+A workflow may carry scenarios: situations it is tried on, each saying what starts a case, what the connected systems,
+the agents and the people answer, and what the case must and must never come to. The agent writes them with you from
+acceptance criteria you confirm, checks them against the schema (`check_scenarios`), writes them into a solution
+(`write_scenarios`) or proposes them as a draft (`propose_scenarios`), runs them on what is live or on a draft
+(`run_scenarios`; nothing is sent and no system is called, agents not scripted are asked for real at their cost), and
+shows you the run (`get_scenarios`, `get_scenario_run`): what passed, what did not and how it differs, what it cost.
+The installation applies a draft of a workflow only once its scenarios have passed on exactly that version. Applying
+it anyway (`apply_change` with `despite`, a reason kept in history) is for a person with the right to override; an
+access token never can.
+
 It also sees what is wrong with the installation or works badly in it, and what each problem costs: steps that keep
 failing, connections gone silent, agents people often correct, workflows that hand many cases to people, unusual
 situations that keep coming back, and how a workflow in Test run compares with people. A draft it makes about a
@@ -114,7 +124,7 @@ It builds configurations without the platform's code: connections (their descrip
 Camel, including pages and webhooks a connection serves at `/connections/<name>/` of the installation's address, files
 it gives a case and what a paid call cost), workflows made of the platform's blocks (a step of one may run another
 published workflow inside the same case, chosen by its key or by what an earlier step decided, with the values it hands
-over and takes back; when the workflow run concludes or escalates, the whole case ends so, and what it earns counts for the case), tables of rules, calculations written line by line (lines of words, such as a company's name, among them), and whole solutions. Each is checked before anything is written or
+over and takes back; when the workflow run concludes or escalates, the whole case ends so, and what it earns counts for the case), tables of rules, calculations written line by line (lines of words, such as a company's name, among them), a workflow's scenarios, and whole solutions. Each is checked before anything is written or
 proposed, against the schema the installation runs on (what a configuration may say, with Camel's own catalog for
 connections), or against the copy the plugin carries when no installation is reached: every block, field, way and
 value of a workflow, every address, option and setting of a route, every file and name of a solution. Files are

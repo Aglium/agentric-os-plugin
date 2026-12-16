@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import build_calculation  # noqa: E402
 import build_connection  # noqa: E402
 import build_rules  # noqa: E402
+import build_scenarios  # noqa: E402
 import build_solution  # noqa: E402
 import build_workflow  # noqa: E402
 import schema_files  # noqa: E402
@@ -598,6 +599,119 @@ class Solution(unittest.TestCase):
             self.assertEqual([], build_solution.check(SCHEMA, folder, solution, {}).problems)
             solution["calculations"][0]["file"] = "calculations/worth.txt"
             self.assertIn("written line by line", json.dumps(build_solution.check(SCHEMA, folder, solution, {}).problems))
+
+    def test_a_workflow_of_a_solution_carries_its_scenarios(self):
+        with tempfile.TemporaryDirectory() as folder:
+            os.makedirs(os.path.join(folder, "workflows"))
+            with open(os.path.join(folder, "workflows", "orderThanks.bpmn20.xml"), "w") as f:
+                f.write(build_workflow.bpmn(SCHEMA, PLAN, "orders-care"))
+            case_type = {"key": "order-thanks", "process": "workflows/orderThanks.bpmn20.xml", "processKey": "orderThanks",
+                         "startOn": ["order.paid"], "shadow": True}
+            solution = {"solution": "orders-care", "caseTypes": [case_type]}
+            here = {"agents": {"order-reader"}, "texts": {"order-thanks"}}
+            self.assertIn("has no scenarios", json.dumps(build_solution.check(SCHEMA, folder, solution, here).warnings))
+
+            case_type["scenarios"] = "scenarios/order-thanks.yaml"
+            self.assertIn("are not in", json.dumps(build_solution.check(SCHEMA, folder, solution, here).problems))
+            os.makedirs(os.path.join(folder, "scenarios"))
+            with open(os.path.join(folder, "scenarios", "order-thanks.yaml"), "w") as f:
+                f.write(build_scenarios.scenarios_yaml(SCENARIOS))
+            report = build_solution.check(SCHEMA, folder, solution, here)
+            self.assertEqual([], report.problems, report.problems)
+            self.assertIn("check_scenarios", json.dumps(report.warnings))
+
+            # a file in JSON (which YAML also is) is read and checked here
+            wrong = copy.deepcopy(SCENARIOS)
+            wrong["scenarios"][0]["world"]["connections"][0]["operation"] = "shop.order.get"
+            with open(os.path.join(folder, "scenarios", "order-thanks.yaml"), "w") as f:
+                json.dump(wrong, f)
+            known = dict(here, connections={"orders": {"order.get": "read", "order.cancel": "command"}})
+            self.assertIn("“shop”, which is not there", json.dumps(build_solution.check(SCHEMA, folder, solution, known).problems,
+                                                                    ensure_ascii=False))
+
+
+SCENARIOS = {"scenarios": [
+    {"name": "A paid order is thanked for",
+     "situation": {"event": {"type": "order.paid", "subjectType": "order", "subjectId": "7", "payload": {"orderId": "7"}}},
+     "world": {"connections": [{"operation": "orders.order.get", "answer": {"id": "7", "status": "PAID"}}],
+               "agents": {"order-reader": {"decides": {"outcome": "ADD"}}}},
+     "expect": {"ends": "done", "neverDone": ["orders.order.cancel"]}},
+    {"name": "An order the shop cannot find is left to a person",
+     "situation": {"event": {"type": "order.paid", "subjectId": "8"}},
+     "world": {"connections": [{"operation": "orders.order.get", "refused": {"status": "NOT_FOUND", "message": "No order 8"}}]},
+     "expect": {"ends": "person"}},
+]}
+
+
+class Scenarios(unittest.TestCase):
+    KNOWN = {"connections": {"orders": {"order.get": "read", "order.cancel": "command"}}, "agents": {"order-reader"}}
+
+    def problems(self, scenarios, known=None):
+        return " / ".join(p["what"] for p in build_scenarios.check(SCHEMA, scenarios, known).problems)
+
+    def warnings(self, scenarios, known=None):
+        return " / ".join(p["what"] for p in build_scenarios.check(SCHEMA, scenarios, known).warnings)
+
+    def test_well_made_scenarios_are_ready_with_or_without_the_installation(self):
+        self.assertEqual("", self.problems(SCENARIOS))
+        self.assertEqual("", self.problems(SCENARIOS, self.KNOWN))
+        self.assertEqual("", self.problems(SCENARIOS["scenarios"]), "a list alone is taken as the scenarios")
+
+    def test_the_schema_is_checked(self):
+        wrong = copy.deepcopy(SCENARIOS)
+        wrong["scenarios"][0]["expect"]["ends"] = "finished"
+        del wrong["scenarios"][1]["situation"]
+        said = self.problems(wrong)
+        self.assertIn("one of: done, person, waiting, failed", said)
+        self.assertIn("situation", said)
+        self.assertTrue(self.problems({"scenarios": []}), "a workflow's scenarios are at least one")
+
+    def test_names_are_unique(self):
+        wrong = copy.deepcopy(SCENARIOS)
+        wrong["scenarios"][1]["name"] = "a paid order is thanked for "
+        self.assertIn("Two scenarios are called", self.problems(wrong))
+
+    def test_a_scenario_says_what_it_has_to_come_to(self):
+        wrong = copy.deepcopy(SCENARIOS)
+        wrong["scenarios"][1]["expect"] = {}
+        self.assertIn("says nothing the case has to come to", self.problems(wrong))
+        wrong["scenarios"][1]["expect"] = {"actionsDone": []}
+        self.assertIn("says nothing the case has to come to", self.problems(wrong))
+
+    def test_an_operation_answers_or_refuses_not_both(self):
+        wrong = copy.deepcopy(SCENARIOS)
+        wrong["scenarios"][1]["world"]["connections"][0]["answer"] = {"id": "8"}
+        self.assertIn("both answers and refuses", self.problems(wrong))
+
+    def test_nothing_has_to_be_done_and_never_done(self):
+        wrong = copy.deepcopy(SCENARIOS)
+        wrong["scenarios"][0]["expect"]["actionsDone"] = [{"operation": "orders.order.cancel"}]
+        self.assertIn("has to be done and must never be done", self.problems(wrong))
+
+    def test_names_are_checked_against_what_is_there(self):
+        wrong = copy.deepcopy(SCENARIOS)
+        wrong["scenarios"][0]["world"]["connections"][0]["operation"] = "orders.order.find"
+        wrong["scenarios"][0]["world"]["agents"] = {"order-writer": {"real": True}}
+        said = self.problems(wrong, self.KNOWN)
+        self.assertIn("“orders” does not offer", said)
+        self.assertIn("the agent “order-writer”, which is not there", said)
+        self.assertEqual("", self.problems(wrong), "nothing is known: names are left to the installation")
+
+    def test_what_is_worth_knowing(self):
+        said = copy.deepcopy(SCENARIOS)
+        said["scenarios"][0]["world"]["agents"] = {"order-reader": {"real": True}}
+        said["scenarios"][0]["world"]["connections"].append({"operation": "orders.order.get", "answer": {"id": "x"}})
+        said["scenarios"][0]["expect"]["actionsDone"] = [{"operation": "orders.order.get"}]
+        warned = self.warnings(said, self.KNOWN)
+        self.assertIn("mostCost", warned)
+        self.assertIn("only the first of them is ever taken", warned)
+        self.assertIn("only reads", warned)
+
+    def test_written_as_yaml_with_words_yaml_would_misread_quoted(self):
+        written = build_scenarios.scenarios_yaml(SCENARIOS)
+        self.assertTrue(written.startswith("# What the workflow has to do"))
+        self.assertIn('subjectId: "7"', written)
+        self.assertIn("- name: A paid order is thanked for", written)
 
 
 if __name__ == "__main__":

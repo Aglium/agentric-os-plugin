@@ -3,6 +3,7 @@
 Standard library only, like the server: python3 -m unittest discover -s server -v
 """
 
+import copy
 import json
 import os
 import sys
@@ -194,6 +195,102 @@ class ConnectionPrograms(unittest.TestCase):
     def test_a_change_of_something_else_is_answered_as_before(self):
         with mock.patch.object(server, "call", return_value={"id": "c2", "kind": "text", "target": "t", "status": "APPLIED"}):
             self.assertNotIn("program", server.apply_change({"id": "c2"}))
+
+
+RUN = {"id": "r1", "workflow": "orderThanks", "workflowName": "Thank a customer", "version": 4, "passed": False,
+       "scenarios": 2, "failed": 1, "spent": 0.04, "said": "1 of 2 scenarios did not come out as expected",
+       "runBy": "agent", "runAt": "2026-12-16T10:00:00Z",
+       "results": [{"name": "A paid order is thanked for", "passed": True, "ends": "done", "said": "came out as expected",
+                    "differences": [], "steps": [], "cost": 0.0},
+                   {"steps": [{"kind": "action", "operation": "orders.order.cancel"}], "name": "An order not found",
+                    "passed": False, "ends": "done", "said": "did not come out as expected",
+                    "differences": ["Expected it to be handed to people but it closed by itself"], "cost": 0.04}]}
+
+
+class Scenarios(unittest.TestCase):
+    """Scenarios are run and read in the installation's words, with what did not pass first, and a failing run blocks
+    applying unless a person with the right says why."""
+
+    def test_a_run_leads_with_its_words_and_the_scenarios_that_did_not_pass(self):
+        said = server.scenario_run(copy.deepcopy(RUN))
+        self.assertEqual(list(said)[:5], ["run", "passed", "workflow", "version", "spent"])
+        self.assertEqual(said["run"], "1 of 2 scenarios did not come out as expected")
+        self.assertEqual(said["results"][0]["name"], "An order not found")
+        self.assertEqual(list(said["results"][0])[:4], ["name", "passed", "said", "differences"])
+        self.assertIn("steps", said["results"][0])
+        self.assertEqual(said["runBy"], "agent")
+
+    def test_a_run_on_live_and_on_a_draft(self):
+        with mock.patch.object(server, "call", return_value=copy.deepcopy(RUN)) as called:
+            server.run_scenarios({"workflow": "orderThanks"})
+        self.assertEqual(called.call_args.args, ("POST", "/api/case-types/orderThanks/scenarios/run", {}))
+        answer = {"changeId": "c1", "workflows": [copy.deepcopy(RUN)], "passed": False, "spent": 0.04, "said": "did not pass"}
+        with mock.patch.object(server, "call", return_value=answer) as called:
+            said = server.run_scenarios({"changeId": "c1"})
+        self.assertEqual(called.call_args.args, ("POST", "/api/changes/c1/scenarios/run", {}))
+        self.assertEqual((said["run"], said["passed"]), ("did not pass", False))
+        self.assertEqual(said["workflows"][0]["results"][0]["name"], "An order not found")
+
+    def test_a_workflow_without_scenarios_says_to_write_them(self):
+        with mock.patch.object(server, "call", side_effect=server.Refused("no scenarios", 409, {})):
+            with self.assertRaises(server.Refused) as refused:
+                server.run_scenarios({"workflow": "orderThanks"})
+        self.assertIn("has no scenarios to run", str(refused.exception))
+        answer = server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "run_scenarios", "arguments": {}}})
+        self.assertIn("Say which draft", json.dumps(answer))
+
+    def test_where_a_workflow_stands_is_said(self):
+        with mock.patch.object(server, "call", return_value={"workflow": "w", "state": "out of date", "scenarios": []}):
+            said = server.get_scenarios({"workflow": "w"})
+        self.assertEqual(list(said)[:3], ["workflow", "state", "said"])
+        self.assertIn("run_scenarios", said["said"])
+
+    def test_one_run_is_read(self):
+        with mock.patch.object(server, "call", return_value=copy.deepcopy(RUN)) as called:
+            self.assertFalse(server.get_scenario_run({"id": "r1"})["passed"])
+        self.assertEqual(called.call_args.args, ("GET", "/api/scenario-runs/r1"))
+
+    def test_scenarios_are_proposed_as_a_draft_of_their_own_kind(self):
+        scenarios = {"scenarios": [{"name": "Paid", "situation": {"event": {"type": "order.paid"}}, "expect": {"ends": "done"}}]}
+
+        def call(method, path, body=None, query=None):
+            if method == "POST":
+                return {"id": "d1", "status": "DRAFT", "kind": body["kind"], "target": body["target"]}
+            raise server.Refused("no installation")
+        with mock.patch.object(server, "call", side_effect=call) as called, \
+                mock.patch.object(server, "schema_said", side_effect=lambda x: x):
+            said = server.propose_scenarios({"workflow": "orderThanks", "scenarios": scenarios, "note": "criteria agreed"})
+        posted = [c.args for c in called.call_args_list if c.args[0] == "POST"]
+        self.assertEqual(posted, [("POST", "/api/changes", {"kind": "workflow-scenarios", "target": "orderThanks",
+                                                             "payload": scenarios, "note": "criteria agreed"})])
+        self.assertEqual(said["draft"]["id"], "d1")
+        with mock.patch.object(server, "call", side_effect=call) as called, \
+                mock.patch.object(server, "schema_said", side_effect=lambda x: x):
+            said = server.propose_scenarios({"workflow": "orderThanks", "scenarios": {"scenarios": []}, "note": "x"})
+        self.assertFalse(said["ready"])
+        self.assertFalse([c for c in called.call_args_list if c.args[0] == "POST"])
+
+    def test_applying_despite_passes_the_reason_and_a_token_is_told_a_person_must(self):
+        with mock.patch.object(server, "call", return_value={"id": "c1", "kind": "rules", "status": "APPLIED"}) as called:
+            server.apply_change({"id": "c1", "despite": " the supplier is down until Monday "})
+        self.assertEqual(called.call_args.args[2], {"askAgain": False, "despite": "the supplier is down until Monday"})
+        with mock.patch.object(server, "call", side_effect=server.Refused("only people may override", 403, {})):
+            with self.assertRaises(server.Refused) as refused:
+                server.apply_change({"id": "c1", "despite": "because"})
+        said = str(refused.exception)
+        self.assertIn("never an access token's", said)
+        self.assertIn("Control Center", said)
+        with self.assertRaises(server.Refused) as refused:
+            server.apply_change({"id": "c1", "despite": "  "})
+        self.assertIn("needs the reason", str(refused.exception))
+
+    def test_a_draft_refused_for_its_scenarios_says_how_on(self):
+        refusal = server.Refused("Not accepted, what is wrong: its scenarios have not passed on this version", 422, {})
+        with mock.patch.object(server, "call", side_effect=refusal):
+            with self.assertRaises(server.Refused) as refused:
+                server.apply_change({"id": "c1"})
+        self.assertIn("run_scenarios", str(refused.exception))
+        self.assertIn("user's decision", str(refused.exception))
 
 
 class CasesOfASubject(unittest.TestCase):

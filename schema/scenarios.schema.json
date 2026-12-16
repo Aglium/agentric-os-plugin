@@ -1,0 +1,175 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aglium.com/agentric-os-schema/scenarios.schema.json",
+  "title": "A workflow's scenarios (scenarios/<workflow>.yaml of a solution)",
+  "description": "What a workflow has to do, written as situations it is tried on: each says what starts a case, what the connected systems, the agents and the people answer in it, and what the case has to come to. A scenario is tried the way an example is, on a copy of the workflow inside a transaction that is rolled back: nothing is sent and no system is called, every answer comes from the scenario. A draft of the workflow is applied only when every one of its scenarios comes out as expected. Scenarios are kept with the workflow and go through drafts and history with it.",
+  "type": "object",
+  "required": ["scenarios"],
+  "additionalProperties": false,
+  "properties": {
+    "scenarios": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/scenario"}, "description": "The situations the workflow is tried on, each told apart by its name"}
+  },
+  "$defs": {
+    "operationRef": {"type": "string", "pattern": "^[a-z][a-z0-9-]*\\.[a-zA-Z][a-zA-Z0-9.]*$", "description": "connection.operation, as the workflow names it, such as crm.customer.find"},
+    "event": {
+      "type": "object",
+      "required": ["type"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"type": "string", "description": "The type of the event, one the workflow starts on (startOn) or waits for, such as customer.asked"},
+        "subjectType": {"type": "string", "description": "What it is about, in a word, such as customer"},
+        "subjectId": {"type": "string", "description": "The id of what it is about"},
+        "tenantId": {"type": "string", "description": "The tenant it comes for; left out: none"},
+        "payload": {"type": "object", "description": "What the event carries, as a connection would give it; the workflow reads it as event"}
+      },
+      "description": "An event as a connection gives it"
+    },
+    "scenario": {
+      "type": "object",
+      "required": ["name", "situation", "expect"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"type": "string", "description": "What happens, in plain words, such as The customer was not found; shown to people and different for every scenario of the workflow"},
+        "about": {"type": "string", "description": "Why the scenario matters, what of the business it holds the workflow to"},
+        "situation": {
+          "type": "object",
+          "required": ["event"],
+          "additionalProperties": false,
+          "properties": {
+            "event": {"$ref": "#/$defs/event", "description": "The event that opens the case"},
+            "later": {"type": "array", "items": {"$ref": "#/$defs/event"}, "description": "Events that come to the case afterwards, in order, each given to the first step that waits for one of its type"}
+          },
+          "description": "What starts the case"
+        },
+        "world": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "connections": {
+              "type": "array",
+              "items": {"$ref": "#/$defs/connectionAnswer"},
+              "description": "What the operations of the connections answer in this scenario. Of the entries of an operation that fit a call, one whose afterAction was done is taken before one without, and otherwise the first. A read nobody answers here makes the scenario fail, as it is not said what the system would give; a command nobody answers here is taken as done with nothing answered."
+            },
+            "agents": {
+              "type": "object",
+              "additionalProperties": {"$ref": "#/$defs/agentPlay"},
+              "description": "How each agent the workflow asks behaves, by the agent's key. An agent not named here is asked for real, at what it costs."
+            },
+            "people": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "approvals": {
+                  "type": "object",
+                  "additionalProperties": {"enum": ["approve", "decline"]},
+                  "description": "What the person who decides says to an action that waits for approval, by its operation: approve or decline. An action not named here is left waiting for the person."
+                },
+                "answers": {"type": "array", "items": {"type": "string"}, "description": "What people answer an agent that asks them, in the order it asks"}
+              },
+              "description": "What people say when the case asks them"
+            }
+          },
+          "description": "What everybody outside the workflow answers in this scenario; nothing is asked of the real systems"
+        },
+        "expect": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "ends": {"enum": ["done", "person", "waiting", "failed"], "description": "Where the case gets to: done, it closed by itself; person, it was handed to people; waiting, it waits for an event, a time or an answer; failed, it could not go on"},
+            "outcome": {"type": "string", "description": "What it closes as, as a conclude step or the workflow says it, such as SKIPPED"},
+            "actionsDone": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["operation"],
+                "additionalProperties": false,
+                "properties": {
+                  "operation": {"$ref": "#/$defs/operationRef"},
+                  "arguments": {"type": "object", "description": "Values it has to be given; those not named may be anything"}
+                }
+              },
+              "description": "Actions the case has to take, each with at least the values named; others may be taken too"
+            },
+            "neverDone": {"type": "array", "items": {"$ref": "#/$defs/operationRef"}, "description": "Actions the case must not take"},
+            "approvalsAsked": {"type": "array", "items": {"$ref": "#/$defs/operationRef"}, "description": "Actions a person has to be asked to approve"},
+            "values": {"type": "object", "description": "Values the case has to hold at the end, by their name in the workflow, such as decision.outcome; those not named may be anything"},
+            "mostCost": {"type": "number", "minimum": 0, "description": "Dollars the case may cost at most: what the agents asked for real and the paid calls cost"}
+          },
+          "description": "What the case has to come to; what is not said is not looked at. At least one thing is said."
+        }
+      }
+    },
+    "connectionAnswer": {
+      "type": "object",
+      "required": ["operation"],
+      "additionalProperties": false,
+      "properties": {
+        "operation": {"$ref": "#/$defs/operationRef"},
+        "when": {"type": "object", "description": "Values the call has to be given for this answer, such as customerId: \"42\"; left out: any call of the operation"},
+        "afterAction": {"$ref": "#/$defs/operationRef", "description": "This answer holds only once the case took that action, such as a claim read again after crm.claim.take; before that another entry answers"},
+        "answer": {"type": ["object", "array"], "description": "What the operation gives, as the connection would after normalising it; left out with refused also left out: nothing"},
+        "refused": {
+          "type": "object",
+          "required": ["status"],
+          "additionalProperties": false,
+          "properties": {
+            "status": {"enum": ["NOT_FOUND", "REJECTED", "UNAVAILABLE", "MISCONFIGURED"], "description": "How the system refused (connector-contract.json, statuses)"},
+            "message": {"type": "string", "description": "What it said, as a person would read it"}
+          },
+          "description": "Instead of answer: the system refuses the call"
+        }
+      },
+      "description": "What one operation of a connection answers"
+    },
+    "agentPlay": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["real"],
+          "additionalProperties": false,
+          "properties": {"real": {"const": true, "description": "The agent is asked for real, on its model, at what it costs"}}
+        },
+        {
+          "type": "object",
+          "required": ["decides"],
+          "additionalProperties": false,
+          "properties": {
+            "decides": {
+              "oneOf": [
+                {"$ref": "#/$defs/agentDecision"},
+                {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/agentDecision"}}
+              ],
+              "description": "What it decides when asked, without its model and at no cost; a list for each time it is asked in turn, the last again when asked more often. Only for an agent asked by a step (Ask an agent); one that handles the case is asked for real."
+            }
+          }
+        }
+      ],
+      "description": "Whether an agent is asked for real or decides as written"
+    },
+    "agentDecision": {
+      "type": "object",
+      "required": ["outcome"],
+      "additionalProperties": false,
+      "properties": {
+        "outcome": {"type": "string", "description": "One of the outcomes the agent may conclude with"},
+        "summary": {"type": "string", "description": "What it concluded and why, for a person"},
+        "reply": {"type": "string", "description": "What it would answer whoever asked"},
+        "commands": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["operation"],
+            "additionalProperties": false,
+            "properties": {
+              "operation": {"$ref": "#/$defs/operationRef"},
+              "arguments": {"type": "object"}
+            }
+          },
+          "description": "Actions it proposes, in order"
+        },
+        "claimed": {"type": "object", "description": "Values it gives as claims, by name, read as <result>.claimed.<name>"}
+      },
+      "description": "What an agent decides, as it would give it"
+    }
+  }
+}
