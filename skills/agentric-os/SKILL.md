@@ -140,7 +140,22 @@ that matter, before it goes live. So every new workflow and every change of one 
    scenario, and so does an agent the workflow asks that the scenario does not name (it is never asked in its place),
    so say what every system gives and how every agent behaves; give `check_scenarios` the workflow's plan so it finds
    such gaps. Of several answers that hold after actions, the one after the action taken last answers (an order made
-   and then cancelled reads cancelled). `check_scenarios` until `ready`, then `propose_scenarios` (or `write_scenarios` into a solution).
+   and then cancelled reads cancelled). How to play each agent and what to expect:
+   - An agent a step asks to decide: `decides`, what it concludes, in turn.
+   - An agent that handles the case towards a goal: `moves`, its moves in order, each with the `reads` it makes first
+     and one of `action`, `write`, `wait`, `ask`, `remember`, `plan`, `done` or `handOver`. Asked for more moves than
+     are written, the scenario fails, so end on `done`, `handOver` or `wait`. Its checker is named too, with `checks`
+     (`accepts`, `remarks`), or the scenario fails there. One that handles the case through blocks its step describes
+     can only be asked for real.
+   - `real: true` asks it on its model, at its cost: only where the row is about what the agent itself judges, with
+     `mostCost`.
+   - A row about the order of things ("it reads the order before it cancels it"): `actionsDone` with `inOrder: true`.
+     "No person is bothered": `neverAsked` (operations, or `any`). "It looks the customer up once, not every time":
+     `readsDone` with `times` (`0`: never).
+   - A workflow that runs other workflows is tried with them, in one world: name the agents and answers they need too,
+     and expect what they do as the case's. A workflow only run by others is tried on its own with `situation.given`,
+     the values the running step would hand it.
+   `check_scenarios` until `ready`, then `propose_scenarios` (or `write_scenarios` into a solution).
    Scenarios you write are suggestions: only scenarios a person approved hold a change back. The user, or whoever
    holds the role “Approves scenarios”, reads each one and approves it in the Control Center (or `approve_scenarios`,
    only on their explicit word for those names). You never approve criteria you wrote yourself, and the installation
@@ -273,8 +288,9 @@ installation is reached (then the installation checks again when a draft is prop
 - **A workflow's scenarios**: from the acceptance criteria the user confirmed (the working cycle), as data shaped like
   scenarios.schema.json (`schema` with `file: scenarios.schema.json`): `{scenarios: [{name, about, situation, world,
   expect}]}`, each with a name of its own and at least one thing under `expect`. Operations are named
-  `connection.operation`; every agent the workflow asks is named under `world.agents` (`decides`, or `real: true`; an
-  agent that handles the case only `real`), or the scenario fails there; `mostCost` is in dollars. A tenant's own
+  `connection.operation`; every agent the workflow asks is named under `world.agents` (`decides` for one a step asks,
+  `moves` for one that handles the case, `checks` for its checker, or `real: true`), or the scenario fails there; with
+  the plan given, the check refuses a way of playing that does not fit how the workflow asks the agent; `mostCost` is in dollars. A tenant's own
   version of a workflow carries no scenarios: they are kept for the workflow every tenant shares.
   `check_scenarios` until `ready`, then `write_scenarios` into the solution's folder (scenarios/<workflow key>.json,
   named under the workflow's entry in solution.yaml as `scenarios`; `propose_solution` proposes them with the

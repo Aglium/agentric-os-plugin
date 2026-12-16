@@ -663,8 +663,8 @@ class Scenarios(unittest.TestCase):
     def problems(self, scenarios, known=None, plan=None):
         return " / ".join(p["what"] for p in build_scenarios.check(SCHEMA, scenarios, known, plan).problems)
 
-    def warnings(self, scenarios, known=None):
-        return " / ".join(p["what"] for p in build_scenarios.check(SCHEMA, scenarios, known).warnings)
+    def warnings(self, scenarios, known=None, plan=None):
+        return " / ".join(p["what"] for p in build_scenarios.check(SCHEMA, scenarios, known, plan).warnings)
 
     def test_well_made_scenarios_are_ready_with_or_without_the_installation(self):
         self.assertEqual("", self.problems(SCENARIOS))
@@ -715,25 +715,93 @@ class Scenarios(unittest.TestCase):
         self.assertIn("the agent “order-writer”, which is not there", said)
         self.assertEqual("", self.problems(wrong), "nothing is known: names are left to the installation")
 
-    def test_every_agent_the_workflow_asks_is_named(self):
-        plan = {"key": "orderThanks", "steps": [
-            {"id": "read", "block": "runAgent", "fields": {"agent": "order-reader"}},
-            {"id": "handle", "block": "handleCase", "fields": {"agent": "case-handler"}}]}
-        said = self.problems(SCENARIOS, plan=plan)
-        self.assertIn("does not say how the agent “case-handler” behaves", said)
-        self.assertIn("would fail there instead of asking it", said)
-        self.assertIn("“order-reader” behaves", said, "the second scenario names no agent at all")
+    PLAN = {"key": "orderThanks", "steps": [
+        {"id": "read", "block": "runAgent", "fields": {"agent": "order-reader"}},
+        {"id": "handle", "block": "handleCase", "fields": {"agent": "case-handler", "checker": "goal-checker"}}]}
+
+    def named(self):
         named = copy.deepcopy(SCENARIOS)
         for scenario in named["scenarios"]:
-            scenario.setdefault("world", {})["agents"] = {"order-reader": {"decides": {"outcome": "ADD"}},
-                                                         "case-handler": {"real": True}}
-            scenario["expect"]["mostCost"] = 0.2
-        self.assertEqual("", self.problems(named, plan=plan))
-        named["scenarios"][0]["world"]["agents"]["case-handler"] = {"decides": {"outcome": "DONE"}}
-        named["scenarios"][0]["world"]["agents"]["stranger"] = {"real": True}
-        said = self.problems(named, plan=plan)
-        self.assertIn("it can only be asked for real", said)
+            scenario.setdefault("world", {})["agents"] = {
+                "order-reader": {"decides": {"outcome": "ADD"}},
+                "case-handler": {"moves": [{"reads": [{"operation": "orders.order.get", "arguments": {"id": "7"}}],
+                                            "action": {"operation": "orders.order.cancel", "arguments": {"id": "7"}}},
+                                           {"done": "the order is cancelled", "why": "the shop said so"}]},
+                "goal-checker": {"checks": {"accepts": True}}}
+        return named
+
+    def test_every_agent_the_workflow_asks_is_named(self):
+        said = self.problems(SCENARIOS, plan=self.PLAN)
+        self.assertIn("does not say how the agent “case-handler” behaves", said)
+        self.assertIn("as written (moves)", said)
+        self.assertIn("“goal-checker” behaves, which the workflow asks to check", said)
+        self.assertIn("would fail there instead of asking it", said)
+        self.assertIn("“order-reader” behaves", said, "the second scenario names no agent at all")
+        self.assertEqual("", self.problems(self.named(), plan=self.PLAN))
+        self.assertEqual("", self.problems(self.named(), self.KNOWN, plan=self.PLAN))
+
+    def test_each_agent_is_played_the_way_the_workflow_asks_it(self):
+        wrong = self.named()
+        agents = wrong["scenarios"][0]["world"]["agents"]
+        agents["case-handler"] = {"decides": {"outcome": "DONE"}}
+        agents["order-reader"] = {"moves": [{"done": "x"}]}
+        agents["goal-checker"] = {"decides": {"outcome": "OK"}}
+        agents["stranger"] = {"real": True}
+        said = self.problems(wrong, plan=self.PLAN)
+        self.assertIn("writes what it decides for the agent “case-handler”, but in this workflow it handles the case", said)
+        self.assertIn("writes its moves for the agent “order-reader”, but in this workflow a step asks it to decide", said)
+        self.assertIn("for the agent “goal-checker”, but in this workflow it checks a step", said)
         self.assertIn("“stranger”, which the workflow does not ask", said)
+        wrong = self.named()
+        wrong["scenarios"][0]["world"]["agents"]["order-reader"] = {"checks": {"accepts": True}}
+        self.assertIn("writes what it says when it checks for the agent “order-reader”", self.problems(wrong, plan=self.PLAN))
+
+    def test_an_agent_handling_the_case_through_blocks_is_asked_for_real(self):
+        plan = copy.deepcopy(self.PLAN)
+        plan["steps"][1]["fields"]["blocks"] = ["orders.order.cancel"]
+        self.assertIn("cannot be written move by move", self.problems(self.named(), plan=plan))
+        real = self.named()
+        for scenario in real["scenarios"]:
+            scenario["world"]["agents"]["case-handler"] = {"real": True}
+        self.assertEqual("", self.problems(real, plan=plan))
+
+    def test_agents_of_a_workflow_it_runs_are_not_refused(self):
+        plan = copy.deepcopy(self.PLAN)
+        plan["steps"].append({"id": "part", "run": "valuation"})
+        named = self.named()
+        named["scenarios"][0]["world"]["agents"]["valuer"] = {"real": True}
+        named["scenarios"][0]["expect"]["mostCost"] = 0.5
+        self.assertEqual("", self.problems(named, plan=plan))
+
+    def test_moves_reads_and_new_expectations_are_checked(self):
+        named = self.named()
+        named["scenarios"][0]["situation"]["given"] = {"company": {"name": "Acme"}}
+        named["scenarios"][0]["expect"] = {"actionsDone": [{"operation": "orders.order.get"}, {"operation": "orders.order.cancel"}],
+                                           "inOrder": True, "neverAsked": ["any"],
+                                           "readsDone": [{"operation": "orders.order.get", "arguments": {"id": "7"}, "times": 1}]}
+        self.assertEqual("", self.problems(named, plan=self.PLAN))
+        wrong = copy.deepcopy(named)
+        wrong["scenarios"][0]["world"]["agents"]["case-handler"]["moves"][0]["reads"][0]["operation"] = "orders.order.find"
+        wrong["scenarios"][0]["expect"]["readsDone"][0]["operation"] = "shop.order.get"
+        said = self.problems(wrong, self.KNOWN, plan=self.PLAN)
+        self.assertIn("“order.find”, which “orders” does not offer", said)
+        self.assertIn("“shop”, which is not there", said)
+        wrong = copy.deepcopy(named)
+        wrong["scenarios"][0]["expect"]["approvalsAsked"] = ["orders.order.cancel"]
+        self.assertIn("nobody is asked to approve anything (neverAsked: any), and lists approvals asked", self.problems(wrong))
+        wrong["scenarios"][0]["expect"]["neverAsked"] = ["orders.order.cancel"]
+        self.assertIn("has to be asked to approve “orders.order.cancel” and must never be", self.problems(wrong))
+        wrong = copy.deepcopy(named)
+        wrong["scenarios"][0]["expect"] = {"inOrder": True, "ends": "done"}
+        self.assertIn("inOrder goes only with actionsDone", self.problems(wrong))
+        only = copy.deepcopy(named)
+        only["scenarios"][0]["expect"] = {"readsDone": [{"operation": "orders.order.get", "times": 0}]}
+        self.assertEqual("", self.problems(only, plan=self.PLAN), "a read never made is something expected")
+
+    def test_moves_that_run_out_are_warned_about(self):
+        named = self.named()
+        named["scenarios"][0]["world"]["agents"]["case-handler"]["moves"] = [{"write": "We look into it"}]
+        self.assertIn("asked for one more, the scenario fails there", self.warnings(named, plan=self.PLAN))
 
     def test_what_is_worth_knowing(self):
         said = copy.deepcopy(SCENARIOS)

@@ -24,18 +24,38 @@ def scenarios_of(given):
     return given
 
 
-EXPECTED = ("ends", "outcome", "actionsDone", "neverDone", "approvalsAsked", "values")
+EXPECTED = ("ends", "outcome", "actionsDone", "neverDone", "approvalsAsked", "neverAsked", "readsDone", "values")
+
+
+# how a scenario may play an agent, by how the workflow asks it
+PLAYS = {"decides": "decides", "moves": "handles", "checks": "checks"}
 
 
 def agents_asked(plan):
-    """The agents a workflow's plan asks, by key, with the block that asks each (runAgent or handleCase)."""
+    """The agents a workflow's plan asks, by key, each with how it is asked: decides (a step asks it, runAgent),
+    handles (it handles the case, handleCase), handlesByBlocks (it handles the case through blocks the step describes,
+    so it cannot be scripted move by move), checks (it checks such a step). Agents named by an expression are left out."""
     asked = {}
+
+    def add(agent, role):
+        if isinstance(agent, str) and agent and "${" not in agent:
+            asked.setdefault(agent, set()).add(role)
+
     for step in (plan or {}).get("steps") or []:
-        if isinstance(step, dict) and step.get("block") in ("runAgent", "handleCase"):
-            agent = (step.get("fields") or {}).get("agent")
-            if isinstance(agent, str) and agent and "${" not in agent:
-                asked.setdefault(agent, step["block"])
+        if not isinstance(step, dict):
+            continue
+        fields = step.get("fields") or {}
+        if step.get("block") == "runAgent":
+            add(fields.get("agent"), "decides")
+        elif step.get("block") == "handleCase":
+            add(fields.get("agent"), "handlesByBlocks" if fields.get("blocks") else "handles")
+            add(fields.get("checker"), "checks")
     return asked
+
+
+def runs_others(plan):
+    """Whether a step of the plan runs another workflow, whose agents the plan does not show."""
+    return any(isinstance(step, dict) and step.get("run") for step in (plan or {}).get("steps") or [])
 
 
 def check(schema, given, known=None, plan=None):
@@ -56,7 +76,7 @@ def check(schema, given, known=None, plan=None):
         if isinstance(expect, dict) and not any(expect.get(k) not in (None, [], {}, "") for k in EXPECTED):
             name = str(scenario.get("name") or "").strip()
             report.problem("scenarios[%s]" % (name or i), "%s says nothing the case has to come to%s: say at least one "
-                           "of ends, outcome, actionsDone, neverDone, approvalsAsked or values"
+                           "of ends, outcome, actionsDone, neverDone, approvalsAsked, neverAsked, readsDone or values"
                            % ("The scenario “%s”" % name if name else "Scenario %d" % (i + 1),
                               " (mostCost alone checks nothing of what the case does)" if expect.get("mostCost") is not None else ""))
             nothing.add("scenarios[%d].expect" % i)
@@ -65,10 +85,14 @@ def check(schema, given, known=None, plan=None):
             continue
         if "never both" in what:
             what = "says both what it answers and that it refuses: say one of them"
+        elif where.endswith(".expect") and what.startswith("is written in a way it cannot be"):
+            what = "says the actions are taken in order (inOrder) but lists none: inOrder goes only with actionsDone"
         report.problem(where or "scenarios", what)
     if report.problems:
         return report
     asked = agents_asked(plan) if plan else None
+    # the agents of the workflows it runs are not in the plan: a key not found there may be one of theirs
+    all_known = asked is not None and not runs_others(plan)
 
     connections = known.get("connections")
     agents = known.get("agents")
@@ -112,13 +136,25 @@ def check(schema, given, known=None, plan=None):
             answers.append(same)
         for key, play in (world.get("agents") or {}).items():
             where = "%s.world.agents[%s]" % (at, key)
-            if asked is not None and key not in asked:
+            roles = (asked or {}).get(key)
+            if all_known and roles is None:
                 report.problem(where, "%s names the agent “%s”, which the workflow does not ask" % (called, key))
-            elif agents is not None and key not in agents:
+            elif agents is not None and key not in agents and roles is None:
                 report.problem(where, "%s names the agent “%s”, which is not there" % (called, key))
-            if asked and asked.get(key) == "handleCase" and "decides" in play:
-                report.problem(where, "%s writes what the agent “%s” decides, but it handles the case: it can only be "
-                                      "asked for real (real: true)" % (called, key))
+            if roles:
+                written = next((k for k in PLAYS if k in play), None)
+                if written == "moves" and "handlesByBlocks" in roles:
+                    report.problem(where, "%s writes the moves of the agent “%s”, but it handles the case through the "
+                                          "blocks its step describes, which cannot be written move by move: ask it for "
+                                          "real (real: true)" % (called, key))
+                elif written and PLAYS[written] not in roles and not (written == "moves" and "handlesByBlocks" in roles):
+                    how = {"decides": "a step asks it to decide (decides)", "handles": "it handles the case (moves)",
+                           "handlesByBlocks": "it handles the case through blocks (real: true only)",
+                           "checks": "it checks a step where an agent handles the case (checks)"}
+                    report.problem(where, "%s writes %s for the agent “%s”, but in this workflow %s"
+                                   % (called, {"decides": "what it decides", "moves": "its moves",
+                                               "checks": "what it says when it checks"}[written], key,
+                                      " and ".join(how[r] for r in sorted(roles))))
             if play.get("real") and expect.get("mostCost") is None:
                 report.warn(where, "%s asks the agent “%s” for real, at what it costs: say what the case may cost at "
                                    "most (expect.mostCost, in dollars)" % (called, key))
@@ -126,10 +162,24 @@ def check(schema, given, known=None, plan=None):
             for decision in decides if isinstance(decides, list) else [decides] if decides else []:
                 for command in decision.get("commands") or []:
                     operation(command["operation"], where, called, action=True)
+            checks = play.get("checks")
+            for move in (play.get("moves") or []) + (checks if isinstance(checks, list) else [checks] if checks else []):
+                for read in move.get("reads") or []:
+                    operation(read["operation"], where, called)
+                if move.get("action"):
+                    operation(move["action"]["operation"], where, called, action=True)
+            moves = play.get("moves") or []
+            if moves and not any(k in moves[-1] for k in ("done", "handOver", "wait")):
+                report.warn(where, "%s gives the agent “%s” %d move%s, the last neither done, handOver nor wait: asked "
+                                   "for one more, the scenario fails there" % (called, key, len(moves), "" if len(moves) == 1 else "s"))
         for key in sorted(set(asked or {}) - set(world.get("agents") or {})):
-            report.problem("%s.world.agents" % at, "%s does not say how the agent “%s” behaves, which the workflow asks: "
-                                                   "the scenario would fail there instead of asking it. Name it, deciding "
-                                                   "as written (decides) or asked for real (real: true)" % (called, key))
+            roles = asked[key]
+            way = ("moves" if "handles" in roles else "checks" if roles == {"checks"} else
+                   "real: true" if "handlesByBlocks" in roles else "decides")
+            report.problem("%s.world.agents" % at, "%s does not say how the agent “%s” behaves, which the workflow asks%s: "
+                                                   "the scenario would fail there instead of asking it. Name it, as "
+                                                   "written (%s) or asked for real (real: true)"
+                           % (called, key, " to check" if roles == {"checks"} else "", way))
         for ref in ((world.get("people") or {}).get("approvals") or {}):
             where = "%s.world.people.approvals" % at
             if "." not in ref:
@@ -138,6 +188,19 @@ def check(schema, given, known=None, plan=None):
             else:
                 operation(ref, where, called, action=True)
 
+        if expect.get("inOrder") and len(expect.get("actionsDone") or []) < 2:
+            report.warn("%s.expect" % at, "%s says the actions are in order, but lists fewer than two" % called)
+        for ref in expect.get("neverAsked") or []:
+            if ref != "any":
+                operation(ref, "%s.expect.neverAsked" % at, called, action=True)
+                if ref in (expect.get("approvalsAsked") or []):
+                    report.problem("%s.expect" % at, "%s says a person has to be asked to approve “%s” and must never be"
+                                   % (called, ref))
+            elif expect.get("approvalsAsked"):
+                report.problem("%s.expect" % at, "%s says nobody is asked to approve anything (neverAsked: any), and "
+                                                 "lists approvals asked" % called)
+        for read in expect.get("readsDone") or []:
+            operation(read["operation"], "%s.expect.readsDone" % at, called)
         done = [a["operation"] for a in expect.get("actionsDone") or []]
         for ref in done:
             operation(ref, "%s.expect.actionsDone" % at, called, action=True)

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://aglium.com/agentric-os-schema/scenarios.schema.json",
   "title": "A workflow's scenarios (scenarios/<workflow>.yaml of a solution)",
-  "description": "What a workflow has to do, written as situations it is tried on: each says what starts a case, what the connected systems, the agents and the people answer in it, and what the case has to come to. A scenario is tried the way an example is, on a copy of the workflow inside a transaction that is rolled back: nothing is sent and no system is called, every answer comes from the scenario. A change of the workflow is held back while one of its approved scenarios does not come out as expected on what the change would make live; switching it from Test run to Live is held back the same way. Scenarios shipped in a solution or a configuration archive arrive approved; others count once a person with the right approved them. A workflow with no approved scenarios goes live with a warning that nothing checks it. A person with the right may apply a change anyway, giving a reason, which history keeps; withdrawing an approval needs that right and a reason too. Scenarios are kept with the workflow and go through drafts and history with it.",
+  "description": "What a workflow has to do, written as situations it is tried on: each says what starts a case, what the connected systems, the agents and the people answer in it, and what the case has to come to. A scenario is tried the way an example is, on a copy of the workflow inside a transaction that is rolled back: nothing is sent and no system is called, every answer comes from the scenario. A workflow that runs other workflows is tried with them, inside the same case: one world for all of them, and what the case is expected to do covers what the workflows it runs do. A change of the workflow is held back while one of its approved scenarios does not come out as expected on what the change would make live; switching it from Test run to Live is held back the same way. Scenarios shipped in a solution or a configuration archive arrive approved; others count once a person with the right approved them. A workflow with no approved scenarios goes live with a warning that nothing checks it. A person with the right may apply a change anyway, giving a reason, which history keeps; withdrawing an approval needs that right and a reason too. Scenarios are kept with the workflow and go through drafts and history with it.",
   "type": "object",
   "required": [
     "scenarios"
@@ -90,6 +90,10 @@
                 "$ref": "#/$defs/event"
               },
               "description": "Events that come to the case afterwards, in order: each is given to a step that waits for an event of its type, or to an agent that handles the case and waits for news, whatever its type"
+            },
+            "given": {
+              "type": "object",
+              "description": "Values the workflow starts with besides the event, by their name in the workflow, as a step that runs it would hand them: for trying on its own a workflow that other workflows run, such as company: {name: Acme}. Left out: none. A workflow run by another step is given what that step hands it, not these."
             }
           },
           "description": "What starts the case"
@@ -110,7 +114,7 @@
               "additionalProperties": {
                 "$ref": "#/$defs/agentPlay"
               },
-              "description": "How each agent the workflow asks behaves, by the agent's key: asked for real, or deciding as written. An agent the scenario does not name is not asked: like a read nobody answers, it makes the scenario fail, so that no scenario spends money or changes its result by forgetting one. The core refuses a key that names no agent the workflow asks."
+              "description": "How each agent the workflow asks behaves, by the agent's key: asked for real, or as written. An agent the scenario does not name is not asked: like a read nobody answers, it makes the scenario fail, so that no scenario spends money or changes its result by forgetting one; the checker of a step where an agent handles the case is named too. The core refuses a key that names no agent the workflow, or a workflow it runs, asks, and a way of playing that does not fit how the agent is asked."
             },
             "people": {
               "type": "object",
@@ -131,7 +135,7 @@
                   "items": {
                     "type": "string"
                   },
-                  "description": "What people answer an agent that asks them, in the order it asks"
+                  "description": "What people answer the questions agents ask them (an ask move, or a real agent's question), in the order they are asked"
                 }
               },
               "description": "What people say when the case asks them"
@@ -174,8 +178,12 @@
                   }
                 }
               },
-              "description": "Actions the case has to take, each with at least the values named; others may be taken too",
+              "description": "Actions the case has to take, each with at least the values named; others may be taken too. Actions of the workflows it runs count.",
               "minItems": 1
+            },
+            "inOrder": {
+              "const": true,
+              "description": "The actions of actionsDone are taken in the order they are listed; others may be taken between them. Only with actionsDone."
             },
             "neverDone": {
               "type": "array",
@@ -193,9 +201,50 @@
               "description": "Actions a person has to be asked to approve",
               "minItems": 1
             },
+            "neverAsked": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/operationRef"
+                  },
+                  {
+                    "const": "any"
+                  }
+                ]
+              },
+              "description": "Actions a person must not be asked to approve; any: nobody is asked to approve anything"
+            },
+            "readsDone": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "required": [
+                  "operation"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "operation": {
+                    "$ref": "#/$defs/operationRef"
+                  },
+                  "arguments": {
+                    "type": "object",
+                    "description": "Values it has to be asked with; those not named may be anything, compared as everywhere in scenarios"
+                  },
+                  "times": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "How many times it is read so, exactly; 0: never. Left out: at least once"
+                  }
+                }
+              },
+              "description": "Reads made, by a step or by an agent, each with at least the values named and, where times says, how often"
+            },
             "values": {
               "type": "object",
-              "description": "Values the case has to hold at the end, by their name in the workflow, such as decision.outcome; those not named may be anything. At least one is named. A value is compared as a person would: text without regard to upper and lower case, \"42\" the same as 42, null as not set; a set of named values fits when the values it names fit, a list only when it is the same list."
+              "description": "Values the case has to hold at the end, by their name in the workflow, such as decision.outcome; a value the workflow does not hold is looked for in the workflows it ran, the latest first; those not named may be anything. At least one is named. A value is compared as a person would: text without regard to upper and lower case, \"42\" the same as 42, null as not set; a set of named values fits when the values it names fit, a list only when it is the same list."
             },
             "mostCost": {
               "type": "number",
@@ -203,7 +252,7 @@
               "description": "Dollars the case may cost at most: what the agents asked for real cost. It is looked at once the case is tried and does not stop it on the way; it does not count as something expected on its own."
             }
           },
-          "description": "What the case has to come to; what is not said is not looked at. At least one of ends, outcome, actionsDone, neverDone, approvalsAsked and values is said; mostCost alone checks nothing of what the case does.",
+          "description": "What the case has to come to; what is not said is not looked at. At least one of ends, outcome, actionsDone, neverDone, approvalsAsked, neverAsked, readsDone and values is said; mostCost alone checks nothing of what the case does. What the workflows the case runs do counts as the case's.",
           "anyOf": [
             {
               "required": [
@@ -234,11 +283,31 @@
               "required": [
                 "values"
               ]
+            },
+            {
+              "required": [
+                "neverAsked"
+              ]
+            },
+            {
+              "required": [
+                "readsDone"
+              ]
             }
-          ]
+          ],
+          "not": {
+            "required": [
+              "inOrder"
+            ],
+            "not": {
+              "required": [
+                "actionsDone"
+              ]
+            }
+          }
         }
       },
-      "description": "One situation the workflow is tried on. A scenario that could not be run at all (the spending limit was reached on the way, the workflow runs another workflow, which cannot be tried on scenarios, or the trial broke) comes out as could not be run: that matches no ends, and the scenario fails."
+      "description": "One situation the workflow is tried on. A scenario that could not be run at all (the spending limit was reached on the way, or the trial broke) comes out as could not be run: that matches no ends, and the scenario fails."
     },
     "connectionAnswer": {
       "type": "object",
@@ -331,12 +400,53 @@
                   }
                 }
               ],
-              "description": "What it decides when asked, without its model and at no cost; a list for each time it is asked in turn, the last again when asked more often. Only for an agent asked by a step (Ask an agent): the core refuses it for an agent that handles the case, which can only be asked for real."
+              "description": "What it decides when asked, without its model and at no cost; a list for each time it is asked in turn, the last again when asked more often. Only for an agent asked by a step (Ask an agent); an agent that handles the case is given moves, its checker checks."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "moves"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "moves": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/move"
+              },
+              "description": "For an agent that handles the case towards a goal: its moves in order, one each time it is asked for its next move, without its model and at no cost. Asked for more moves than are written, the scenario fails, saying so. Only for such an agent."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "checks"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "checks": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/check"
+                },
+                {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "$ref": "#/$defs/check"
+                  }
+                }
+              ],
+              "description": "For the checker of a step where an agent handles the case: what it says each time it is asked to confirm the goal or a plan, in turn, the last again when asked more often; without its model and at no cost"
             }
           }
         }
       ],
-      "description": "Whether an agent is asked for real or decides as written"
+      "description": "Whether an agent is asked for real, or as written: what it decides (an agent a step asks), its moves (an agent that handles the case) or what it says when it checks (a checker)"
     },
     "agentDecision": {
       "type": "object",
@@ -382,6 +492,266 @@
         }
       },
       "description": "What an agent decides, as it would give it"
+    },
+    "readMade": {
+      "type": "object",
+      "required": [
+        "operation"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "operation": {
+          "$ref": "#/$defs/operationRef"
+        },
+        "arguments": {
+          "type": "object",
+          "description": "What it asks with; the world answers it as it answers any read, by when"
+        }
+      },
+      "description": "A read the agent makes, answered by the scenario's world like any other read; one the world does not answer makes the scenario fail"
+    },
+    "reads": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/readMade"
+      },
+      "description": "What it reads before it makes the move, in order"
+    },
+    "move": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "action"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "reads": {
+              "$ref": "#/$defs/reads"
+            },
+            "why": {
+              "type": "string",
+              "description": "Why it makes the move, as it would tell the people who follow the case"
+            },
+            "action": {
+              "type": "object",
+              "required": [
+                "operation"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "operation": {
+                  "$ref": "#/$defs/operationRef"
+                },
+                "arguments": {
+                  "type": "object"
+                }
+              },
+              "description": "The action it proposes. It goes through the workflow's rules for actions like any other: one that waits for approval waits for what people.approvals says"
+            }
+          },
+          "description": "An action"
+        },
+        {
+          "type": "object",
+          "required": [
+            "write"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "reads": {
+              "$ref": "#/$defs/reads"
+            },
+            "why": {
+              "type": "string",
+              "description": "Why it makes the move, as it would tell the people who follow the case"
+            },
+            "write": {
+              "type": "string",
+              "description": "What it writes back by the channel the case came by"
+            }
+          },
+          "description": "A message back"
+        },
+        {
+          "type": "object",
+          "required": [
+            "wait"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "reads": {
+              "$ref": "#/$defs/reads"
+            },
+            "why": {
+              "type": "string",
+              "description": "Why it makes the move, as it would tell the people who follow the case"
+            },
+            "wait": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "hours": {
+                  "type": "number",
+                  "minimum": 0,
+                  "description": "How long it waits at most; left out: as long as the step lets it"
+                },
+                "for": {
+                  "type": "string",
+                  "description": "What news it waits for, in words"
+                }
+              },
+              "description": "It waits: for the next of situation.later, or, with none left, for its time, which comes at once"
+            }
+          },
+          "description": "A wait"
+        },
+        {
+          "type": "object",
+          "required": [
+            "ask"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "reads": {
+              "$ref": "#/$defs/reads"
+            },
+            "why": {
+              "type": "string",
+              "description": "Why it makes the move, as it would tell the people who follow the case"
+            },
+            "ask": {
+              "type": "string",
+              "description": "The question it asks a person; answered by the next of people.answers"
+            }
+          },
+          "description": "A question to a person"
+        },
+        {
+          "type": "object",
+          "required": [
+            "remember"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "reads": {
+              "$ref": "#/$defs/reads"
+            },
+            "why": {
+              "type": "string",
+              "description": "Why it makes the move, as it would tell the people who follow the case"
+            },
+            "remember": {
+              "type": "object",
+              "required": [
+                "key",
+                "value"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "value": {
+                  "type": "string"
+                }
+              },
+              "description": "Something it keeps about the case's subject for the workflow and later cases, by its key"
+            }
+          },
+          "description": "Something remembered"
+        },
+        {
+          "type": "object",
+          "required": [
+            "plan"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "reads": {
+              "$ref": "#/$defs/reads"
+            },
+            "why": {
+              "type": "string",
+              "description": "Why it makes the move, as it would tell the people who follow the case"
+            },
+            "plan": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string"
+              },
+              "description": "Its plan, a step a line; its checker reads it (checks)"
+            }
+          },
+          "description": "A plan"
+        },
+        {
+          "type": "object",
+          "required": [
+            "done"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "reads": {
+              "$ref": "#/$defs/reads"
+            },
+            "why": {
+              "type": "string",
+              "description": "Why it makes the move, as it would tell the people who follow the case"
+            },
+            "done": {
+              "type": "string",
+              "description": "What it says shows the goal is reached; its checker judges it (checks)"
+            }
+          },
+          "description": "It says the goal is reached"
+        },
+        {
+          "type": "object",
+          "required": [
+            "handOver"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "reads": {
+              "$ref": "#/$defs/reads"
+            },
+            "why": {
+              "type": "string",
+              "description": "Why it makes the move, as it would tell the people who follow the case"
+            },
+            "handOver": {
+              "type": "string",
+              "description": "Why it cannot go on by itself: the case goes to a person"
+            }
+          },
+          "description": "It gives the case to a person"
+        }
+      ],
+      "description": "One move of an agent that handles a case towards a goal: the reads it makes first, then exactly one of action, write, wait, ask, remember, plan, done or handOver"
+    },
+    "check": {
+      "type": "object",
+      "required": [
+        "accepts"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "accepts": {
+          "type": "boolean",
+          "description": "true: the goal is reached, or the plan fits; false: the agent is sent back to it"
+        },
+        "remarks": {
+          "type": "string",
+          "description": "What it says, such as what is missing"
+        },
+        "reads": {
+          "$ref": "#/$defs/reads"
+        }
+      },
+      "description": "What a checker says when asked"
     }
   }
 }

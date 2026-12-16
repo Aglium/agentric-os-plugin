@@ -1324,7 +1324,7 @@ def scenario_result(result):
     differs, what it cost; the steps the case went through after."""
     if not isinstance(result, dict):
         return result
-    first = ("name", "passed", "approved", "said", "differences", "ends", "outcome", "cost")
+    first = ("name", "passed", "approved", "said", "differences", "ends", "outcome", "cost", "actionsDone", "reads")
     lead = {k: result[k] for k in first if k in result}
     if result.get("ends") == "not run":
         lead["said"] = (result.get("said") or "it could not be run") + "; a scenario that could not be run fails"
@@ -1547,8 +1547,8 @@ def run_scenarios(a):
 @tool("get_scenario_run",
       "One run of a workflow's scenarios (its id from run_scenarios or get_scenarios): how far it got (running, done, "
       "stopped), passed or not, and for each scenario whether a person approved it, what was said, how it differs from "
-      "what was expected, the steps the case went through, the actions it took and the approvals it asked, and what it "
-      "cost.",
+      "what was expected, the steps the case went through (in the workflows it ran too), the actions it took, the reads "
+      "it made (`reads`), the approvals it asked, and what it cost.",
       {"id": S}, ["id"])
 def get_scenario_run(a):
     return scenario_run(call("GET", "/api/scenario-runs/%s" % quote(a["id"])))
@@ -2022,12 +2022,15 @@ def write_calculation(a):
 
 
 SCENARIOS = {"type": "object", "description": "the workflow's scenarios shaped like scenarios.schema.json: {scenarios: "
-             "[{name, about, situation: {event: {type, subjectType, subjectId, tenantId, payload}, later: [event]}, world: "
-             "{connections: [{operation: connection.operation, when, afterAction, answer | refused: {status, message}}], "
-             "agents: {key: {real: true} | {decides: {outcome, summary, reply, commands, claimed} or a list of them}}, every "
-             "agent the workflow asks named, "
-             "people: {approvals: {operation: approve | decline}, answers: [...]}}, expect: {ends: done | person | waiting "
-             "| failed, outcome, actionsDone: [{operation, arguments}], neverDone, approvalsAsked, values, mostCost (dollars)}}]}"}
+             "[{name, about, situation: {event: {type, subjectType, subjectId, tenantId, payload}, later: [event], given: "
+             "{values a step that runs it would hand it}}, world: {connections: [{operation: connection.operation, when, "
+             "afterAction, answer | refused: {status, message}}], agents: {key: {real: true} | {decides: {outcome, summary, "
+             "reply, commands, claimed} or a list} for an agent a step asks | {moves: [{reads, why, and one of action, write, "
+             "wait, ask, remember, plan, done, handOver}]} for one that handles the case | {checks: {accepts, remarks, reads} "
+             "or a list} for its checker}, every agent the workflow asks named, people: {approvals: {operation: approve | "
+             "decline}, answers: [...]}}, expect: {ends: done | person | waiting | failed, outcome, actionsDone: [{operation, "
+             "arguments}], inOrder, neverDone, approvalsAsked, neverAsked: [operation or any], readsDone: [{operation, "
+             "arguments, times}], values, mostCost (dollars)}}]}"}
 
 
 def scenarios_known(a):

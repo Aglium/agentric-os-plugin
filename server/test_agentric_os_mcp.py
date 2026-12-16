@@ -324,6 +324,13 @@ class Scenarios(unittest.TestCase):
             server.run_scenarios({"workflow": "orderThanks", "tenantId": "t1"})
         self.assertEqual(self.queries[0], {"tenantId": "t1"})
 
+    def test_the_reads_a_case_made_come_with_each_result(self):
+        result = {"steps": [], "reads": [{"operation": "orders.order.get", "arguments": {"id": "7"}}], "name": "x",
+                  "passed": True, "cost": 0, "actionsDone": []}
+        said = server.scenario_result(result)
+        self.assertEqual(list(said)[-1], "steps")
+        self.assertEqual(said["reads"], result["reads"])
+
     def test_a_scenario_that_could_not_be_run_is_said_to_fail(self):
         said = server.scenario_result({"name": "x", "passed": False, "ends": "not run", "said": "the spending limit was reached"})
         self.assertIn("could not be run fails", said["said"])
