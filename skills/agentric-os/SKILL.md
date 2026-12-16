@@ -155,6 +155,16 @@ that matter, before it goes live. So every new workflow and every change of one 
    - A workflow that runs other workflows is tried with them, in one world: name the agents and answers they need too,
      and expect what they do as the case's. A workflow only run by others is tried on its own with `situation.given`,
      the values the running step would hand it.
+   - A case that works on documents: give its files by name, with the text of each page (`pages`), the pages that
+     could not be read (`unreadPages`), why reading failed (`failed`), or that reading never finishes (`neverRead`);
+     a file with none of them is kept as it is, unread. The files the case starts with go under `situation.files`
+     (the workflow reads them as `event.files`); a file given on the way, such as a document a step composed, is
+     read as `world.files` says under its name. A step or an agent that lists, searches or reads a page of the
+     case's files (`documents.list`, `documents.search`, `documents.page`) is answered from those pages, unless
+     `world.connections` answers it otherwise. Nothing reads a real file.
+   - A row that depends on a detail of the installation (a rate, a limit, an address): `world.settings`, by key, as
+     the workflow reads it. It holds for that scenario's run only and changes nothing of the installation; a detail
+     not named is as the installation has it. The check warns about a key the workflow does not read.
    `check_scenarios` until `ready`, then `propose_scenarios` (or `write_scenarios` into a solution).
    Scenarios you write are suggestions: only scenarios a person approved hold a change back. The user, or whoever
    holds the role “Approves scenarios”, reads each one and approves it in the Control Center (or `approve_scenarios`,
@@ -290,7 +300,9 @@ installation is reached (then the installation checks again when a draft is prop
   expect}]}`, each with a name of its own and at least one thing under `expect`. Operations are named
   `connection.operation`; every agent the workflow asks is named under `world.agents` (`decides` for one a step asks,
   `moves` for one that handles the case, `checks` for its checker, or `real: true`), or the scenario fails there; with
-  the plan given, the check refuses a way of playing that does not fit how the workflow asks the agent; `mostCost` is in dollars. A tenant's own
+  the plan given, the check refuses a way of playing that does not fit how the workflow asks the agent; files are
+  given by name with what reading them gives (`situation.files`, `world.files`), details of the installation for the
+  run only under `world.settings`; `mostCost` is in dollars. A tenant's own
   version of a workflow carries no scenarios: they are kept for the workflow every tenant shares.
   `check_scenarios` until `ready`, then `write_scenarios` into the solution's folder (scenarios/<workflow key>.json,
   named under the workflow's entry in solution.yaml as `scenarios`; `propose_solution` proposes them with the

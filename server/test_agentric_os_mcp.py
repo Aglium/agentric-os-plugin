@@ -324,6 +324,17 @@ class Scenarios(unittest.TestCase):
             server.run_scenarios({"workflow": "orderThanks", "tenantId": "t1"})
         self.assertEqual(self.queries[0], {"tenantId": "t1"})
 
+    def test_the_installations_details_and_the_solutions_are_known_to_scenarios(self):
+        def call(method, path, body=None, query=None):
+            if path == "/api/settings":
+                return [{"key": "fallbackRate", "value": "0.05"}, {"key": "region", "value": None}]
+            raise server.Refused("not there", 404, {})
+        with mock.patch.object(server, "call", side_effect=call):
+            known = server.scenarios_known({"solution": {"settings": [{"key": "company.name"}]}})
+        self.assertEqual(known["settings"], {"fallbackRate", "region", "company.name"})
+        with mock.patch.object(server, "call", side_effect=server.Refused("not for this token", 403, {})):
+            self.assertNotIn("settings", server.scenarios_known({}), "what cannot be read is not checked against")
+
     def test_the_reads_a_case_made_come_with_each_result(self):
         result = {"steps": [], "reads": [{"operation": "orders.order.get", "arguments": {"id": "7"}}], "name": "x",
                   "passed": True, "cost": 0, "actionsDone": []}

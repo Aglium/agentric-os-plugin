@@ -2023,19 +2023,32 @@ def write_calculation(a):
 
 SCENARIOS = {"type": "object", "description": "the workflow's scenarios shaped like scenarios.schema.json: {scenarios: "
              "[{name, about, situation: {event: {type, subjectType, subjectId, tenantId, payload}, later: [event], given: "
-             "{values a step that runs it would hand it}}, world: {connections: [{operation: connection.operation, when, "
+             "{values a step that runs it would hand it}, files: [file] the case has from its start (event.files)}, world: {files: "
+             "[file] how files given on the way are read, by name, settings: {key: text, number or yes/no} the installation's "
+             "details for this run only, connections: [{operation: connection.operation, when, "
              "afterAction, answer | refused: {status, message}}], agents: {key: {real: true} | {decides: {outcome, summary, "
              "reply, commands, claimed} or a list} for an agent a step asks | {moves: [{reads, why, and one of action, write, "
              "wait, ask, remember, plan, done, handOver}]} for one that handles the case | {checks: {accepts, remarks, reads} "
              "or a list} for its checker}, every agent the workflow asks named, people: {approvals: {operation: approve | "
              "decline}, answers: [...]}}, expect: {ends: done | person | waiting | failed, outcome, actionsDone: [{operation, "
              "arguments}], inOrder, neverDone, approvalsAsked, neverAsked: [operation or any], readsDone: [{operation, "
-             "arguments, times}], values, mostCost (dollars)}}]}"}
+             "arguments, times}], values, mostCost (dollars)}}]}; a file: {name, contentType, and at most one of pages: [text "
+             "of each page] (with unreadPages: [page numbers] for one read in part), failed: why reading it failed, "
+             "neverRead: true}; with none of them it is kept as it is, not read"}
 
 
 def scenarios_known(a):
     known = known_here(a.get("solution"), a.get("folder"), a.get("connections"))
-    return {k: known[k] for k in ("connections", "agents") if k in known}
+    known = {k: known[k] for k in ("connections", "agents") if k in known}
+    try:
+        # the installation's details, and those the solution being built brings; left out when it cannot say
+        details = {s.get("key") for s in call("GET", "/api/settings") if isinstance(s, dict) and s.get("key")}
+        solution = a.get("solution") if isinstance(a.get("solution"), dict) else {}
+        details |= {s.get("key") for s in solution.get("settings") or [] if isinstance(s, dict) and s.get("key")}
+        known["settings"] = details
+    except Refused:
+        pass
+    return known
 
 
 @tool("check_scenarios",

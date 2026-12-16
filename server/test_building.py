@@ -803,6 +803,52 @@ class Scenarios(unittest.TestCase):
         named["scenarios"][0]["world"]["agents"]["case-handler"]["moves"] = [{"write": "We look into it"}]
         self.assertIn("asked for one more, the scenario fails there", self.warnings(named, plan=self.PLAN))
 
+    def test_files_are_read_one_way_each(self):
+        files = copy.deepcopy(SCENARIOS)
+        files["scenarios"][0]["situation"]["files"] = [
+            {"name": "report.pdf", "contentType": "application/pdf", "pages": ["Revenue 2025: 1.2m"], "unreadPages": [2]},
+            {"name": "scan.png", "failed": "The scan is too blurred to read"}, {"name": "big.pdf", "neverRead": True},
+            {"name": "photo.jpg"}]
+        files["scenarios"][0]["world"]["files"] = [{"name": "summary.docx"}]
+        files["scenarios"][0]["world"]["settings"] = {"fallbackRate": 0.05, "region": "EU", "strict": True}
+        self.assertEqual("", self.problems(files))
+        wrong = copy.deepcopy(files)
+        wrong["scenarios"][0]["situation"]["files"][1]["pages"] = ["x"]
+        said = self.problems(wrong)
+        self.assertIn("The file “scan.png” says what reading it gives and that reading it failed: say one of them", said)
+        self.assertNotIn("cannot be", said, "said once, in plain words")
+        wrong = copy.deepcopy(files)
+        wrong["scenarios"][0]["world"]["files"][0]["unreadPages"] = [1]
+        self.assertIn("unreadPages goes only with pages", self.problems(wrong))
+        wrong["scenarios"][0]["world"]["files"][0] = {"name": "summary.docx", "unreadPages": [1], "neverRead": True}
+        self.assertIn("unreadPages goes only with pages", self.problems(wrong))
+        wrong = copy.deepcopy(files)
+        wrong["scenarios"][0]["world"]["settings"] = {"rate": [1]}
+        self.assertTrue(self.problems(wrong), "a detail is a text, a number or yes/no")
+        wrong = copy.deepcopy(files)
+        wrong["scenarios"][0]["situation"]["files"].append({"name": "report.pdf"})
+        self.assertIn("names the file “report.pdf” twice in situation.files", self.warnings(wrong))
+
+    def test_details_the_workflow_does_not_read_are_warned_about(self):
+        given = copy.deepcopy(SCENARIOS)
+        given["scenarios"][0]["world"]["settings"] = {"fallbackRate": 0.05, "company.name": "Acme"}
+        reads = {"steps": [{"id": "a", "fields": {"rate": "${settings.get(tenantId, 'fallbackRate')}",
+                                                   "text": "{{settings.company.name}}"}}]}
+        self.assertEqual("", self.warnings(given, plan=reads))
+        self.assertEqual("", self.warnings(given, {"settings": {"fallbackRate", "company.name"}}, plan=reads))
+        other = {"steps": [{"id": "a", "fields": {"rate": "${settings.fx}"}}]}
+        warned = self.warnings(given, {"settings": {"fallbackRate"}}, plan=other)
+        self.assertIn("“fallbackRate”, which the workflow does not read: it changes nothing in the run, unless a text", warned)
+        self.assertIn("“company.name”, which the workflow does not read and the installation does not have", warned)
+        self.assertIn("installation does not have: check its key",
+                      self.warnings(given, {"settings": {"fallbackRate"}}),
+                      "without the plan, only the installation's details tell")
+        self.assertNotIn("does not read", self.warnings(given, {"settings": {"fallbackRate"}}))
+        self.assertEqual("", self.warnings(given), "nothing to tell by")
+        for unknown in ({"steps": [{"id": "a", "fields": {"rate": "${settings.get(tenantId, key)}"}}]},
+                        {"steps": [{"id": "a", "run": "other"}]}):
+            self.assertEqual("", self.warnings(given, plan=unknown), "what it reads cannot be told")
+
     def test_what_is_worth_knowing(self):
         said = copy.deepcopy(SCENARIOS)
         said["scenarios"][0]["world"]["agents"] = {"order-reader": {"real": True}}

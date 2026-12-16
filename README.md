@@ -109,7 +109,8 @@ as JSON (`write_scenarios`; `propose_solution` then proposes them with their wor
 (`run_scenarios`; nothing is sent and no system is called; an agent the workflow asks is asked for real, at its cost,
 only where a scenario says so, otherwise it decides, moves or checks as the scenario writes, and one a scenario does
 not name makes it fail; a workflow is tried together with the workflows it runs; a scenario may expect the order of
-actions, approvals never asked and the reads made, and the run shows each read; on a draft, a draft of the scenarios
+actions, approvals never asked and the reads made, and the run shows each read; a scenario gives the case's files with
+what reading them gives, and details of the installation for its run only, changing nothing; on a draft, a draft of the scenarios
 waiting beside is run with it and the change of criteria is shown), and
 shows you the run (`get_scenarios`, `get_scenario_run`): what passed, what did not and how it differs, what it cost.
 It says what a run should cost before starting it, and starts one that costs money, or whose cost nobody can tell,

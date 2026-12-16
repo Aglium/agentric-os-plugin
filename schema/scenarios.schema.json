@@ -94,6 +94,14 @@
             "given": {
               "type": "object",
               "description": "Values the workflow starts with besides the event, by their name in the workflow, as a step that runs it would hand them: for trying on its own a workflow that other workflows run, such as company: {name: Acme}. Left out: none. A workflow run by another step is given what that step hands it, not these."
+            },
+            "files": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/file"
+              },
+              "description": "Files the case has from its start, as the event that opens it brought them (the workflow reads them as event.files) or a person gave them. Each is read at once, as it says, and the case hears file.read for each one read or failed, as it does live; no reader is ever asked"
             }
           },
           "description": "What starts the case"
@@ -139,6 +147,25 @@
                 }
               },
               "description": "What people say when the case asks them"
+            },
+            "files": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/file"
+              },
+              "description": "How the files the case is given while it runs (a file an answer of a connection brings, such as a document a step composed) are read, by their name; one not named here is kept as it is, not read. No reader is ever asked"
+            },
+            "settings": {
+              "type": "object",
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ]
+              },
+              "description": "The installation's details as the workflow reads them in this scenario only, by key, such as fallbackRate: 0.05: in place of the installation's own, for the case's tenant and for everybody. Those not named are as the installation has them. Nothing of the installation is changed"
             }
           },
           "description": "What everybody outside the workflow answers in this scenario; nothing is asked of the real systems"
@@ -752,6 +779,86 @@
         }
       },
       "description": "What a checker says when asked"
+    },
+    "file": {
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false,
+      "description": "A file of the case and what reading it gives, as a connection that reads documents would. With none of pages, failed or neverRead it is kept as it is, not read, as a file of a kind nothing reads.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The file's name, such as report-2025.pdf",
+          "pattern": "\\S"
+        },
+        "contentType": {
+          "type": "string",
+          "description": "Its kind, such as application/pdf; left out, as its name tells",
+          "pattern": "\\S"
+        },
+        "pages": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          },
+          "description": "What reading it gives: the text of each page, in order, the first being page 1. A step or an agent that searches the case's files, or reads one of their pages, is answered from them"
+        },
+        "unreadPages": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "description": "Pages that could not be read, by number: the file is read in part"
+        },
+        "failed": {
+          "type": "string",
+          "description": "Reading it failed: why, in the words the reader would say it",
+          "pattern": "\\S"
+        },
+        "neverRead": {
+          "const": true,
+          "description": "Reading it does not finish while the scenario runs: it stays being read, and nobody hears that it was"
+        }
+      },
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "failed",
+              "pages"
+            ]
+          },
+          {
+            "required": [
+              "failed",
+              "neverRead"
+            ]
+          },
+          {
+            "required": [
+              "pages",
+              "neverRead"
+            ]
+          },
+          {
+            "required": [
+              "unreadPages",
+              "failed"
+            ]
+          },
+          {
+            "required": [
+              "unreadPages",
+              "neverRead"
+            ]
+          }
+        ]
+      }
     }
   }
 }

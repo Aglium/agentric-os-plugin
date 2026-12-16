@@ -12,6 +12,7 @@ proposed, and runs them (run_scenarios); nothing here runs a workflow. They are 
 reads as it reads YAML and the plugin can read back, so a solution's scenarios are checked and proposed with it.
 """
 import json
+import re
 
 import schema_check
 from build_workflow import Report
@@ -58,6 +59,53 @@ def runs_others(plan):
     return any(isinstance(step, dict) and step.get("run") for step in (plan or {}).get("steps") or [])
 
 
+READINGS = ("pages", "failed", "neverRead")
+
+
+def file_said(file):
+    """What is wrong in how a file is read, in plain words, or None: it holds at most one of pages, failed and
+    neverRead, and unreadPages only with pages."""
+    if not isinstance(file, dict):
+        return None
+    said = [k for k in READINGS if k in file]
+    name = "The file “%s”" % file["name"] if isinstance(file.get("name"), str) and file["name"].strip() else "A file"
+    if len(said) > 1:
+        return ("%s says %s: say one of them, what reading it gives (pages), why reading it failed (failed) or that "
+                "reading it never finishes (neverRead)" % (name, " and ".join(
+                    {"pages": "what reading it gives", "failed": "that reading it failed",
+                     "neverRead": "that reading it never finishes"}[k] for k in said)))
+    if "unreadPages" in file and "pages" not in file:
+        return ("%s names pages that could not be read (unreadPages) but gives no pages that were: unreadPages goes "
+                "only with pages, for a file read in part" % name)
+    return None
+
+
+def files_of(scenario):
+    """Where a scenario lists files: (path inside the scenario, the list)."""
+    if not isinstance(scenario, dict):
+        return []
+    found = []
+    for part in ("situation", "world"):
+        files = (scenario.get(part) or {}).get("files") if isinstance(scenario.get(part), dict) else None
+        if isinstance(files, list):
+            found.append(("%s.files" % part, files))
+    return found
+
+
+def settings_read(plan):
+    """The installation's details a plan reads, by key, or None when it reads one by a key it works out."""
+    text = json.dumps(plan, ensure_ascii=False)
+    if re.search(r"settings\.get\([^,()]*,\s*(?![\s'\"\\])", text) or re.search(r"settings\[", text):
+        return None
+    keys = set(re.findall(r"settings\.get\([^,()]*,\s*\\?['\"]([A-Za-z][A-Za-z0-9_.-]*)\\?['\"]", text))
+    keys |= set(re.findall(r"settings\.([A-Za-z][A-Za-z0-9_.-]*)", text)) - {"get"}
+    return keys
+
+
+def reads_setting(read, key):
+    return key in read or any(k.startswith(key + ".") or key.startswith(k + ".") for k in read)
+
+
 def check(schema, given, known=None, plan=None):
     """What is wrong with a workflow's scenarios and what is worth knowing, as a report. known: what the installation
     or the solution offers ({"connections": {name: {operation: kind}}, "agents": set}, each left out when unknown);
@@ -80,6 +128,12 @@ def check(schema, given, known=None, plan=None):
                            % ("The scenario “%s”" % name if name else "Scenario %d" % (i + 1),
                               " (mostCost alone checks nothing of what the case does)" if expect.get("mostCost") is not None else ""))
             nothing.add("scenarios[%d].expect" % i)
+        for part, files in files_of(scenario):
+            for j, file in enumerate(files):
+                said = file_said(file)
+                if said:
+                    report.problem("scenarios[%s].%s[%d]" % (str(scenario.get("name") or "").strip() or i, part, j), said)
+                    nothing.add("scenarios[%d].%s[%d]" % (i, part, j))
     for where, what in schema_check.problems(schema.file("scenarios.schema.json"), scenarios):
         if any(where == n or where.startswith(n + ".") for n in nothing):
             continue
@@ -96,6 +150,9 @@ def check(schema, given, known=None, plan=None):
 
     connections = known.get("connections")
     agents = known.get("agents")
+    details = known.get("settings")
+    # the details the workflow reads, when that can be told: it runs no other workflow and works out no key itself
+    read_details = settings_read(plan) if plan and not runs_others(plan) else None
 
     def operation(ref, at, called, action=False):
         if connections is None:
@@ -180,6 +237,24 @@ def check(schema, given, known=None, plan=None):
                                                    "the scenario would fail there instead of asking it. Name it, as "
                                                    "written (%s) or asked for real (real: true)"
                            % (called, key, " to check" if roles == {"checks"} else "", way))
+        for part, files in files_of(scenario):
+            names = set()
+            for j, file in enumerate(files):
+                where = "%s.%s[%d]" % (at, part, j)
+                if file["name"] in names:
+                    report.warn(where, "%s names the file “%s” twice in %s: only the first is taken"
+                                % (called, file["name"], "situation.files" if part.startswith("situation") else "world.files"))
+                names.add(file["name"])
+        for key in (world.get("settings") or {}):
+            where = "%s.world.settings[%s]" % (at, key)
+            missing = details is not None and key not in details
+            if read_details is not None and not reads_setting(read_details, key):
+                report.warn(where, "%s gives the detail “%s”, which the workflow does not read%s: it changes nothing "
+                                   "in the run%s" % (called, key, " and the installation does not have" if missing else "",
+                                                     "" if missing else ", unless a text the workflow sends uses it"))
+            elif missing and read_details is None:
+                report.warn(where, "%s gives the detail “%s”, which the installation does not have: check its key "
+                                   "(get_settings)" % (called, key))
         for ref in ((world.get("people") or {}).get("approvals") or {}):
             where = "%s.world.people.approvals" % at
             if "." not in ref:
