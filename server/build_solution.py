@@ -168,7 +168,10 @@ def check(schema, folder, solution, known=None):
                            % (case_type["policy"], "" if known.get("rules") is None else " and the installation does not have"))
         if not case_type.get("shadow"):
             report.warn(where, "is not in Test run (shadow: true): a new workflow starts there, and goes Live as its own later change")
-        if case_type.get("scenarios"):
+        if case_type.get("scenarios") and case_type.get("tenantId"):
+            report.problem(where, "is a tenant's own version of a workflow, which carries no scenarios: scenarios are kept "
+                                  "only for the workflow every tenant shares")
+        elif case_type.get("scenarios"):
             check_scenarios_file(schema, report, folder, case_type,
                                  {"connections": connections, "agents": agents if known.get("agents") is not None else None})
         else:

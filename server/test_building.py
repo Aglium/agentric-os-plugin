@@ -640,6 +640,10 @@ class Solution(unittest.TestCase):
             self.assertEqual([], report.problems, report.problems)
             self.assertIn("propose_scenarios", json.dumps(report.warnings))
 
+            # a tenant's own version of a workflow carries none
+            case_type["tenantId"] = "t1"
+            self.assertIn("carries no scenarios", json.dumps(build_solution.check(SCHEMA, folder, solution, here).problems))
+
 SCENARIOS = {"scenarios": [
     {"name": "A paid order is thanked for",
      "situation": {"event": {"type": "order.paid", "subjectType": "order", "subjectId": "7", "payload": {"orderId": "7"}}},
@@ -656,8 +660,8 @@ SCENARIOS = {"scenarios": [
 class Scenarios(unittest.TestCase):
     KNOWN = {"connections": {"orders": {"order.get": "read", "order.cancel": "command"}}, "agents": {"order-reader"}}
 
-    def problems(self, scenarios, known=None):
-        return " / ".join(p["what"] for p in build_scenarios.check(SCHEMA, scenarios, known).problems)
+    def problems(self, scenarios, known=None, plan=None):
+        return " / ".join(p["what"] for p in build_scenarios.check(SCHEMA, scenarios, known, plan).problems)
 
     def warnings(self, scenarios, known=None):
         return " / ".join(p["what"] for p in build_scenarios.check(SCHEMA, scenarios, known).warnings)
@@ -687,11 +691,15 @@ class Scenarios(unittest.TestCase):
         self.assertIn("says nothing the case has to come to", self.problems(wrong))
         wrong["scenarios"][1]["expect"] = {"actionsDone": []}
         self.assertIn("says nothing the case has to come to", self.problems(wrong))
+        wrong["scenarios"][1]["expect"] = {"mostCost": 0.5}
+        said = self.problems(wrong)
+        self.assertIn("mostCost alone checks nothing", said)
+        self.assertNotIn("lacks", said)
 
     def test_an_operation_answers_or_refuses_not_both(self):
         wrong = copy.deepcopy(SCENARIOS)
         wrong["scenarios"][1]["world"]["connections"][0]["answer"] = {"id": "8"}
-        self.assertIn("both answers and refuses", self.problems(wrong))
+        self.assertIn("both what it answers and that it refuses", self.problems(wrong))
 
     def test_nothing_has_to_be_done_and_never_done(self):
         wrong = copy.deepcopy(SCENARIOS)
@@ -706,6 +714,26 @@ class Scenarios(unittest.TestCase):
         self.assertIn("“orders” does not offer", said)
         self.assertIn("the agent “order-writer”, which is not there", said)
         self.assertEqual("", self.problems(wrong), "nothing is known: names are left to the installation")
+
+    def test_every_agent_the_workflow_asks_is_named(self):
+        plan = {"key": "orderThanks", "steps": [
+            {"id": "read", "block": "runAgent", "fields": {"agent": "order-reader"}},
+            {"id": "handle", "block": "handleCase", "fields": {"agent": "case-handler"}}]}
+        said = self.problems(SCENARIOS, plan=plan)
+        self.assertIn("does not say how the agent “case-handler” behaves", said)
+        self.assertIn("would fail there instead of asking it", said)
+        self.assertIn("“order-reader” behaves", said, "the second scenario names no agent at all")
+        named = copy.deepcopy(SCENARIOS)
+        for scenario in named["scenarios"]:
+            scenario.setdefault("world", {})["agents"] = {"order-reader": {"decides": {"outcome": "ADD"}},
+                                                         "case-handler": {"real": True}}
+            scenario["expect"]["mostCost"] = 0.2
+        self.assertEqual("", self.problems(named, plan=plan))
+        named["scenarios"][0]["world"]["agents"]["case-handler"] = {"decides": {"outcome": "DONE"}}
+        named["scenarios"][0]["world"]["agents"]["stranger"] = {"real": True}
+        said = self.problems(named, plan=plan)
+        self.assertIn("it can only be asked for real", said)
+        self.assertIn("“stranger”, which the workflow does not ask", said)
 
     def test_what_is_worth_knowing(self):
         said = copy.deepcopy(SCENARIOS)

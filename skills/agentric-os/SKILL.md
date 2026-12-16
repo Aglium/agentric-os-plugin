@@ -136,23 +136,31 @@ that matter, before it goes live. So every new workflow and every change of one 
 3. **Turn the table into scenarios.** One scenario or more per row: the event that opens the case, what each system
    answers (`answer`, or `refused` with how it refuses), how each agent behaves (`decides` as written, or `real: true`
    at its cost, with `mostCost`), what people say, and under `expect` what the row says: how it ends, the actions done
-   and never done, the approvals asked, the values held. A read nobody answers fails the scenario, so say what every
-   system gives. `check_scenarios` until `ready`, then `propose_scenarios` (or `write_scenarios` into a solution).
+   and never done, the approvals asked, the values held (a cost alone checks nothing). A read nobody answers fails the
+   scenario, and so does an agent the workflow asks that the scenario does not name (it is never asked in its place),
+   so say what every system gives and how every agent behaves; give `check_scenarios` the workflow's plan so it finds
+   such gaps. Of several answers that hold after actions, the one after the action taken last answers (an order made
+   and then cancelled reads cancelled). `check_scenarios` until `ready`, then `propose_scenarios` (or `write_scenarios` into a solution).
    Scenarios you write are suggestions: only scenarios a person approved hold a change back. The user, or whoever
    holds the role “Approves scenarios”, reads each one and approves it in the Control Center (or `approve_scenarios`,
    only on their explicit word for those names). You never approve criteria you wrote yourself, and the installation
    refuses an access token that tries. Scenarios that come installed with a solution or a configuration archive arrive
    approved, on purpose (whoever ships them vouches for them); proposed as drafts, they wait for a person. Taking an
-   approval back lets changes through, so it needs the right to apply changes despite scenarios and a reason.
+   approval back lets changes through, so it needs the right to apply changes despite scenarios and a reason. An
+   approval is of the wording the person saw: show the user each scenario as `get_scenarios` gives it now, and
+   approve only those names, on their word; one reworded since is refused.
 4. **Build the workflow** with the builders (`check_workflow_plan`, then `propose_workflow` or `write_workflow`).
-5. **Run the scenarios and fix until they pass.** A run counts as evidence only of scenarios that are applied and
-   approved by a person: while a draft of the scenarios waits (`criteriaWaiting` in the run), have it applied and the
-   scenarios approved first, and show the user the change of criteria it makes. Say what a run should cost
+5. **Run the scenarios and fix until they pass.** A run on the workflow's draft also runs a draft of its scenarios
+   waiting beside and says how it changes the criteria (`criteria` in `get_scenarios` with `changeId` and in the run:
+   what it adds, rewords and removes). Show the user that change. Only scenarios a person approved count: a run is
+   evidence of the new criteria only once their draft is applied and a person approved them, so have that done before
+   you present the run as evidence. Say what a run should cost
    (`get_scenarios` with the draft's `changeId`: `estimate`, and the limit a run stops at); agents asked for real cost
    money. When it costs anything, or nobody can tell, run only once the user agreed (`costAgreed: true`; without it
    `run_scenarios` starts nothing and says the cost). Then `run_scenarios` with the `changeId` runs them on exactly what
    it would make live, on a copy rolled back afterwards: nothing is sent, no system is called. A run goes on in the background: `run_scenarios` follows it for up to a minute, then says how far
-   it got; follow it with `get_scenario_run`, or stop it with `stop_scenario_run` (a stopped run passes nothing). Read
+   it got; follow it with `get_scenario_run`, or stop it with `stop_scenario_run` (it stops at once and passes
+   nothing). A scenario that could not be run (the spending limit reached, a workflow that runs another) fails. Read
    each failing one (`said`, `differences`, its `steps`), fix the workflow, not the scenario, and run again. Say what
    the run cost (`spent`).
 6. **Show the evidence.** Give the user the run itself: which scenarios passed, which did not and how they differ,
@@ -160,7 +168,8 @@ that matter, before it goes live. So every new workflow and every change of one 
    id (`get_scenario_run`). Never say "I checked it" or "it works" without a run that shows it.
    Say also what the scenarios do not cover, such as the real systems' answers: a case in Test run shows that.
 7. **Apply**, on the user's explicit word, once the run on that draft passed (`apply_change`). Switching a workflow
-   from Test run to Live is a change like any other and is held back the same way. A workflow with no
+   from Test run to Live is a change like any other and is held back the same way: the refusal names who may apply it
+   anyway, with a reason (`despite`). A workflow with no
    approved scenarios goes live with a warning that nothing checked the change (`tellTheUser` in the answer): tell
    the user, in those words.
 
@@ -264,7 +273,9 @@ installation is reached (then the installation checks again when a draft is prop
 - **A workflow's scenarios**: from the acceptance criteria the user confirmed (the working cycle), as data shaped like
   scenarios.schema.json (`schema` with `file: scenarios.schema.json`): `{scenarios: [{name, about, situation, world,
   expect}]}`, each with a name of its own and at least one thing under `expect`. Operations are named
-  `connection.operation`; an agent not named under `world.agents` is asked for real; `mostCost` is in dollars.
+  `connection.operation`; every agent the workflow asks is named under `world.agents` (`decides`, or `real: true`; an
+  agent that handles the case only `real`), or the scenario fails there; `mostCost` is in dollars. A tenant's own
+  version of a workflow carries no scenarios: they are kept for the workflow every tenant shares.
   `check_scenarios` until `ready`, then `write_scenarios` into the solution's folder (scenarios/<workflow key>.json,
   named under the workflow's entry in solution.yaml as `scenarios`; `propose_solution` proposes them with the
   workflow) or `propose_scenarios` as a draft. A scenarios file in YAML, written by hand, is taken as it is: the

@@ -3,9 +3,11 @@
 Scenarios are what a workflow has to do, written as situations it is tried on: what starts a case, what the connected
 systems, the agents and the people answer in it, and what the case has to come to. They are given as data shaped like
 scenarios.schema.json, {scenarios: [...]}, and checked against the schema and for what the schema says only in words:
-every scenario has a name of its own and says at least one thing the case has to come to, an operation answers or
-refuses but not both, and nothing has to be done and never done at once. When the installation's connections and agents
-are known, every operation and agent named has to be one of them. The installation checks them again when they are
+every scenario has a name of its own and says at least one thing the case has to come to besides what it may cost, an
+operation answers or refuses but not both, and nothing has to be done and never done at once. When the installation's
+connections and agents are known, every operation and agent named has to be one of them. When the workflow's plan is
+given, every agent it asks has to be named in every scenario: one not named is a gap, and the scenario fails instead
+of asking it, so that no scenario spends money or changes its result by forgetting one. The installation checks them again when they are
 proposed, and runs them (run_scenarios); nothing here runs a workflow. They are written as JSON, which the installation
 reads as it reads YAML and the plugin can read back, so a solution's scenarios are checked and proposed with it.
 """
@@ -22,9 +24,24 @@ def scenarios_of(given):
     return given
 
 
-def check(schema, given, known=None):
+EXPECTED = ("ends", "outcome", "actionsDone", "neverDone", "approvalsAsked", "values")
+
+
+def agents_asked(plan):
+    """The agents a workflow's plan asks, by key, with the block that asks each (runAgent or handleCase)."""
+    asked = {}
+    for step in (plan or {}).get("steps") or []:
+        if isinstance(step, dict) and step.get("block") in ("runAgent", "handleCase"):
+            agent = (step.get("fields") or {}).get("agent")
+            if isinstance(agent, str) and agent and "${" not in agent:
+                asked.setdefault(agent, step["block"])
+    return asked
+
+
+def check(schema, given, known=None, plan=None):
     """What is wrong with a workflow's scenarios and what is worth knowing, as a report. known: what the installation
-    or the solution offers ({"connections": {name: {operation: kind}}, "agents": set}, each left out when unknown)."""
+    or the solution offers ({"connections": {name: {operation: kind}}, "agents": set}, each left out when unknown);
+    plan: the workflow's plan, to check that every agent it asks is named."""
     report = Report()
     known = known or {}
     scenarios = scenarios_of(given)
@@ -32,10 +49,26 @@ def check(schema, given, known=None):
         report.problem("scenarios", "have to be the workflow's scenarios as {scenarios: [...]}, each with a name, a "
                                     "situation and what it has to come to (expect)")
         return report
+    # said here in the plugin's words, before the schema's own, which cannot say it as plainly
+    nothing = set()
+    for i, scenario in enumerate(scenarios.get("scenarios") if isinstance(scenarios.get("scenarios"), list) else []):
+        expect = scenario.get("expect") if isinstance(scenario, dict) else None
+        if isinstance(expect, dict) and not any(expect.get(k) not in (None, [], {}, "") for k in EXPECTED):
+            name = str(scenario.get("name") or "").strip()
+            report.problem("scenarios[%s]" % (name or i), "%s says nothing the case has to come to%s: say at least one "
+                           "of ends, outcome, actionsDone, neverDone, approvalsAsked or values"
+                           % ("The scenario “%s”" % name if name else "Scenario %d" % (i + 1),
+                              " (mostCost alone checks nothing of what the case does)" if expect.get("mostCost") is not None else ""))
+            nothing.add("scenarios[%d].expect" % i)
     for where, what in schema_check.problems(schema.file("scenarios.schema.json"), scenarios):
+        if any(where == n or where.startswith(n + ".") for n in nothing):
+            continue
+        if "never both" in what:
+            what = "says both what it answers and that it refuses: say one of them"
         report.problem(where or "scenarios", what)
     if report.problems:
         return report
+    asked = agents_asked(plan) if plan else None
 
     connections = known.get("connections")
     agents = known.get("agents")
@@ -65,15 +98,10 @@ def check(schema, given, known=None):
         seen[name.lower()] = True
 
         expect = scenario.get("expect") or {}
-        if not any(v not in (None, [], {}, "") for v in expect.values()):
-            report.problem(at, "%s says nothing the case has to come to: say at least one thing under expect, such as "
-                               "ends, outcome or actionsDone" % called)
         world = scenario.get("world") or {}
         answers = []
         for j, entry in enumerate(world.get("connections") or []):
             where = "%s.world.connections[%d]" % (at, j)
-            if "answer" in entry and "refused" in entry:
-                report.problem(where, "%s says “%s” both answers and refuses: say one of them" % (called, entry["operation"]))
             operation(entry["operation"], where, called)
             if entry.get("afterAction"):
                 operation(entry["afterAction"], where, called, action=True)
@@ -84,8 +112,13 @@ def check(schema, given, known=None):
             answers.append(same)
         for key, play in (world.get("agents") or {}).items():
             where = "%s.world.agents[%s]" % (at, key)
-            if agents is not None and key not in agents:
+            if asked is not None and key not in asked:
+                report.problem(where, "%s names the agent “%s”, which the workflow does not ask" % (called, key))
+            elif agents is not None and key not in agents:
                 report.problem(where, "%s names the agent “%s”, which is not there" % (called, key))
+            if asked and asked.get(key) == "handleCase" and "decides" in play:
+                report.problem(where, "%s writes what the agent “%s” decides, but it handles the case: it can only be "
+                                      "asked for real (real: true)" % (called, key))
             if play.get("real") and expect.get("mostCost") is None:
                 report.warn(where, "%s asks the agent “%s” for real, at what it costs: say what the case may cost at "
                                    "most (expect.mostCost, in dollars)" % (called, key))
@@ -93,6 +126,10 @@ def check(schema, given, known=None):
             for decision in decides if isinstance(decides, list) else [decides] if decides else []:
                 for command in decision.get("commands") or []:
                     operation(command["operation"], where, called, action=True)
+        for key in sorted(set(asked or {}) - set(world.get("agents") or {})):
+            report.problem("%s.world.agents" % at, "%s does not say how the agent “%s” behaves, which the workflow asks: "
+                                                   "the scenario would fail there instead of asking it. Name it, deciding "
+                                                   "as written (decides) or asked for real (real: true)" % (called, key))
         for ref in ((world.get("people") or {}).get("approvals") or {}):
             where = "%s.world.people.approvals" % at
             if "." not in ref:
