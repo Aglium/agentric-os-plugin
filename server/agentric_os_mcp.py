@@ -28,6 +28,7 @@ import os
 import re
 import socket
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -987,9 +988,10 @@ def get_change(a):
       "running is started again on the new files by itself; `program` in the answer says what became of it and what, "
       "if anything, a person has to do. A draft of a workflow that has scenarios (or of the rules, texts, agents, "
       "calculations or connections it names) is refused until its scenarios have passed on exactly what it would make "
-      "live: run_scenarios with its changeId first. `despite` applies it anyway, with the reason kept in history: only "
-      "on the user's explicit word for this draft after they saw what failed, and only a person with the right may do "
-      "it (an access token never can).",
+      "live: run_scenarios with its changeId first; the refusal names who may apply it anyway. `despite` applies it "
+      "anyway, with the reason kept in history: only on the user's explicit word for this draft after they saw what "
+      "failed, and only a person with the right may do it (an access token never can). A change of a workflow whose "
+      "scenarios nobody approved goes live with a warning that nothing checked it: tell the user (`tellTheUser`).",
       {"id": S, "askAgain": B,
        "despite": dict(S, description="only on the user's explicit word: why it is applied although its scenarios did "
                                       "not pass, in their words; kept in history")},
@@ -1004,16 +1006,12 @@ def apply_change(a):
     try:
         applied = change(call("POST", "/api/changes/%s/apply" % quote(a["id"]), body))
     except Refused as refused:
-        if refused.status == 403 and body.get("despite"):
-            raise Refused("Nothing was applied. Applying a draft although its scenarios did not pass is a person's "
-                          "decision, never an access token's: a person with the right to override applies it in the "
-                          "Control Center under Changes, with the reason. Or fix the workflow until its scenarios pass "
-                          "(run_scenarios). The installation said: %s" % refused, refused.status, refused.answer)
-        if refused.status == 422 and "scenario" in str(refused).lower() and not body.get("despite"):
-            raise Refused("%s. Run the scenarios on this draft (run_scenarios with its changeId) and fix it until they "
-                          "pass; whether to apply it despite them is the user's decision, with a reason." % refused,
-                          refused.status, refused.answer)
+        if refused.answer.get("held") or (refused.status == 403 and body.get("despite")) \
+                or (refused.status == 422 and "scenario" in str(refused).lower()):
+            raise Refused(held_said(refused, a["id"]), refused.status, refused.answer)
         raise
+    if isinstance(applied, dict) and applied.get("status") == "APPLIED" and applied.get("warnings"):
+        applied = dict({"tellTheUser": applied["warnings"]}, **applied)
     if isinstance(applied, dict) and applied.get("kind") == "connection" and applied.get("status") == "APPLIED" \
             and not applied.get("removes"):
         try:
@@ -1031,6 +1029,45 @@ def apply_change(a):
         except Refused:
             pass
     return applied
+
+
+def who_may_override(refused):
+    """Who may make a held change live anyway, by name: as the refusal says, else as the installation's rights say."""
+    names = refused.answer.get("whoMayOverride")
+    if names is None:
+        try:
+            names = ((call("GET", "/api/scenario-rights") or {}).get("applyDespite") or {}).get("people")
+        except Refused:
+            names = None
+    return names
+
+
+def held_said(refused, change_id=None):
+    """A change held back by a workflow's scenarios, or refused to be applied anyway, in words: why, what to do, and who
+    may apply it anyway."""
+    said = str(refused).rstrip(". ")
+    names = who_may_override(refused)
+    if refused.status == 403:
+        said = ("Nothing was applied. Applying a change although its scenarios did not pass is a person's decision, "
+                "never an access token's: a person with the right applies it in the Control Center under Changes, with "
+                "the reason. The installation said: %s" % said)
+    else:
+        said += ". It stays a draft"
+        if refused.answer.get("changeId"):
+            change_id = refused.answer["changeId"]
+            said += " (%s)" % change_id
+        said += (": run its scenarios on it (run_scenarios with changeId %s) and fix the workflow until they pass, never "
+                 "the scenarios a person approved" % (change_id or "of the draft"))
+    if names:
+        said += ". Only %s may apply it anyway, in the Control Center under Changes, with the reason; whether to ask " \
+                "them is the user's decision" % ", ".join(names)
+    elif names is None and refused.status != 403:
+        said += ". Only a person with the right may apply it anyway, in the Control Center under Changes, with the " \
+                "reason; whether to ask for that is the user's decision"
+    elif names is not None:
+        said += ". Nobody may apply it anyway now: a person who sets the installation up gives someone the role " \
+                "“Applies changes despite scenarios” on the People screen"
+    return said + "."
 
 
 def older_said(older):
@@ -1254,12 +1291,31 @@ def stop_exam(a):
 
 SCENARIO_STATES = {
     "none": "has no scenarios: nothing shows that a change of it still does what it must; write them first "
-            "(propose_scenarios)",
+            "(propose_scenarios), and a person approves them",
+    "running": "its scenarios are being run now: get_scenario_run follows the run",
     "not run": "has scenarios that were never run on what is live: run_scenarios",
     "out of date": "was changed, or its scenarios were, since they were last run: run_scenarios to know where it stands",
     "passed": "does what its scenarios say, on the version that is live",
     "failed": "does not do what its scenarios say on the version that is live: read the run (get_scenario_run)",
 }
+
+# how long run_scenarios follows a run before it says how far it got
+FOLLOW_SECONDS = float(os.environ.get("AGENTRIC_OS_SCENARIO_WAIT", "50"))
+
+
+def money(value):
+    return "$%.2f" % value if isinstance(value, (int, float)) else None
+
+
+def cost_said(estimate, limit):
+    """What a run should cost on AI, in words, before it is started."""
+    if isinstance(estimate, (int, float)):
+        said = "should cost about %s on AI" % money(estimate) if estimate else "should cost nothing on AI: every agent is scripted"
+    else:
+        said = "what it costs on AI is not known beforehand (nothing tells what its agents cost of late)"
+    if isinstance(limit, (int, float)):
+        said += "; a run stops at %s" % money(limit)
+    return said
 
 
 def scenario_result(result):
@@ -1267,36 +1323,71 @@ def scenario_result(result):
     differs, what it cost; the steps the case went through after."""
     if not isinstance(result, dict):
         return result
-    first = ("name", "passed", "said", "differences", "ends", "outcome", "cost")
+    first = ("name", "passed", "approved", "said", "differences", "ends", "outcome", "cost")
     lead = {k: result[k] for k in first if k in result}
     lead.update({k: v for k, v in result.items() if k not in lead})
     return lead
 
 
 def scenario_run(answer):
-    """A run of a workflow's scenarios with what matters first: passed or not, in the installation's words, what it
-    cost; the scenarios that did not come out as expected ahead of those that did."""
-    if not isinstance(answer, dict) or "results" not in answer:
+    """A run of a workflow's scenarios with what matters first: how far it is, passed or not, in the installation's words,
+    what it cost; the scenarios that did not come out as expected ahead of those that did."""
+    if not isinstance(answer, dict) or ("results" not in answer and "state" not in answer):
         return answer
-    n, failed = answer.get("scenarios"), answer.get("failed")
-    lead = {"run": answer.get("said") or ("passed: all %s scenarios came out as expected" % n if answer.get("passed")
-                                          else "did not pass: %s of %s scenarios did not come out as expected" % (failed, n)),
-            "passed": answer.get("passed"), "workflow": answer.get("workflowName") or answer.get("workflow"),
+    n, failed, state = answer.get("scenarios"), answer.get("failed"), answer.get("state")
+    if state == "running":
+        said = "running: %s of %s scenarios done%s; get_scenario_run with id %s follows it, stop_scenario_run stops it" % (
+            answer.get("done") or 0, n, ", stopping after the one it is on" if answer.get("stopping") else "", answer.get("id"))
+    elif state == "stopped":
+        said = "stopped before the end, so it passes nothing%s" % (": " + answer["said"] if answer.get("said") else "")
+    else:
+        said = answer.get("said") or ("passed: all %s scenarios came out as expected" % n if answer.get("passed")
+                                      else "did not pass: %s of %s scenarios did not come out as expected" % (failed, n))
+    lead = {"run": said, "passed": answer.get("passed"), "workflow": answer.get("workflowName") or answer.get("workflow"),
             "version": answer.get("version"), "spent": answer.get("spent")}
+    if "estimate" in answer or "limit" in answer:
+        lead["cost"] = "it " + cost_said(answer.get("estimate"), answer.get("limit"))
     if answer.get("changeId"):
         lead["onDraft"] = answer["changeId"]
     results = [scenario_result(r) for r in answer.get("results") or []]
     lead["results"] = [r for r in results if isinstance(r, dict) and not r.get("passed")] + \
                       [r for r in results if not (isinstance(r, dict) and not r.get("passed"))]
-    lead.update({k: v for k, v in answer.items() if k not in lead and k != "said"})
+    lead.update({k: v for k, v in answer.items() if k not in lead and k not in ("said", "results")})
     return lead
 
 
+def follow(runs):
+    """Follows runs started in the background until each has ended or the time to wait is up; the runs as they are."""
+    deadline = time.monotonic() + FOLLOW_SECONDS
+    runs = list(runs)
+    while any(isinstance(r, dict) and r.get("state") == "running" and r.get("id") for r in runs) \
+            and time.monotonic() < deadline:
+        time.sleep(2)
+        runs = [call("GET", "/api/scenario-runs/%s" % quote(r["id"]))
+                if isinstance(r, dict) and r.get("state") == "running" and r.get("id") else r for r in runs]
+    return runs
+
+
 @tool("get_scenarios",
-      "A workflow's scenarios: the situations it is tried on and what the case has to come to in each, and where it "
-      "stands: none, not run, out of date, passed or failed, with the installation's words and its last runs.",
-      {"workflow": dict(S, description="workflow key")}, ["workflow"])
+      "A workflow's scenarios: the situations it is tried on and what the case has to come to in each, whether a person "
+      "approved each as it is worded now (only approved ones hold a change back), what a run should cost on AI, and "
+      "where it stands: none, running, not run, out of date, passed or failed, with the installation's words and its "
+      "last runs. With `changeId` instead: what running the scenarios a draft is checked against would take, each "
+      "workflow it changes, how many are approved, which approved ones it takes away or rewords, what it costs, and the "
+      "last run on it. Read it before run_scenarios, and tell the user what a run costs.",
+      {"workflow": dict(S, description="workflow key"), "changeId": S})
 def get_scenarios(a):
+    if a.get("changeId"):
+        answer = call("GET", "/api/changes/%s/scenarios" % quote(a["changeId"]))
+        if not isinstance(answer, dict):
+            return answer
+        lead = {"run": "a run " + cost_said(answer.get("estimate"), answer.get("limit"))}
+        if answer.get("said"):
+            lead["said"] = answer["said"]
+        lead.update({k: v for k, v in answer.items() if k not in lead})
+        return lead
+    if not a.get("workflow"):
+        raise Refused("Say which workflow (workflow), or which draft (changeId).")
     answer = call("GET", "/api/case-types/%s/scenarios" % quote(a["workflow"]))
     if not isinstance(answer, dict):
         return answer
@@ -1304,47 +1395,110 @@ def get_scenarios(a):
             "said": answer.get("said") or SCENARIO_STATES.get(answer.get("state"))}
     if answer.get("state") in SCENARIO_STATES and answer.get("said"):
         lead["meaning"] = SCENARIO_STATES[answer["state"]]
+    if answer.get("unchecked"):
+        lead["unchecked"] = answer["unchecked"]
+    if "approved" in answer:
+        lead["approved"] = "%s of %s, by a person; only those hold a change back" % (
+            answer["approved"], len(answer.get("each") or answer.get("scenarios") or []))
+    if "estimate" in answer or "limit" in answer:
+        lead["run"] = "a run " + cost_said(answer.get("estimate"), answer.get("limit"))
     lead.update({k: v for k, v in answer.items() if k not in lead})
     return lead
 
 
 @tool("run_scenarios",
       "Run a workflow's scenarios, on a copy rolled back afterwards: nothing is sent and no system is called, every "
-      "answer comes from the scenario; agents the scenario does not script are asked for real, at what they cost. With "
-      "`changeId`, on what that draft would make live (each workflow it changes that has scenarios); a draft is applied "
-      "only once its run passed. With `workflow`, on what is live now. Show the user the run as it comes: what passed, "
-      "what did not and how it differs, what it cost. Never say a workflow works without such a run. Needs an access "
-      "that may propose changes.",
+      "answer comes from the scenario; agents the scenario does not script are asked for real, at what they cost, and a "
+      "run stops at the installation's limit. Tell the user what it should cost first (get_scenarios). With `changeId`, "
+      "on what that draft would make live (each workflow it changes that has scenarios); a draft is applied only once "
+      "its run passed. With `workflow`, on what is live now. A run goes on in the background: this follows it for up to "
+      "a minute and then says how far it got; get_scenario_run follows it on. Show the user the run as it comes: what "
+      "passed, what did not and how it differs, what it cost. Never say a workflow works without such a run. Needs an "
+      "access that may propose changes.",
       {"changeId": S, "workflow": dict(S, description="workflow key, to run on what is live")}, read_only=False)
 def run_scenarios(a):
     if a.get("changeId"):
         answer = call("POST", "/api/changes/%s/scenarios/run" % quote(a["changeId"]), {})
-        if isinstance(answer, dict) and isinstance(answer.get("workflows"), list):
-            lead = {"run": answer.get("said"), "passed": answer.get("passed"), "spent": answer.get("spent"),
-                    "changeId": answer.get("changeId"), "workflows": [scenario_run(w) for w in answer["workflows"]]}
-            lead.update({k: v for k, v in answer.items() if k not in lead and k != "said"})
-            return lead
-        return answer
+        if not isinstance(answer, dict) or not isinstance(answer.get("workflows"), list):
+            return answer
+        runs = [scenario_run(r) for r in follow(answer["workflows"])]
+        if not runs:
+            return dict(answer, run=answer.get("said") or "The draft changes no workflow that has scenarios: nothing to run.")
+        running = [r for r in runs if r.get("state") == "running"]
+        spent = sum(r.get("spent") or 0 for r in runs if isinstance(r.get("spent"), (int, float)))
+        if running:
+            said = "still running: %d of %d workflows' runs are not done yet; get_scenario_run follows each" % (len(running), len(runs))
+        elif all(r.get("passed") for r in runs):
+            said = "passed: every workflow the draft changes came out as its scenarios say"
+        else:
+            said = "did not pass: %s" % "; ".join("%s %s" % (r.get("workflow"), r.get("run")) for r in runs if not r.get("passed"))
+        lead = {"run": said, "passed": not running and all(r.get("passed") for r in runs), "spent": spent,
+                "estimate": answer.get("estimate"), "changeId": answer.get("changeId") or a["changeId"], "workflows": runs}
+        if answer.get("said"):
+            lead["said"] = answer["said"]
+        lead.update({k: v for k, v in answer.items() if k not in lead})
+        return lead
     if not a.get("workflow"):
         raise Refused("Say which draft to run the scenarios on (changeId), or which workflow to run them on as it is "
                       "live (workflow).")
     try:
-        return scenario_run(call("POST", "/api/case-types/%s/scenarios/run" % quote(a["workflow"]), {}))
+        started = call("POST", "/api/case-types/%s/scenarios/run" % quote(a["workflow"]), {})
     except Refused as refused:
         if refused.status == 409:
-            raise Refused("The workflow “%s” has no scenarios to run. Write them first: agree with the user what it has "
-                          "to do in which situation, then check_scenarios and propose_scenarios. (%s)"
-                          % (a["workflow"], refused), refused.status, refused.answer)
+            raise Refused("The scenarios of the workflow “%s” cannot be run now: %s. If it has none, write them first: "
+                          "agree with the user what it has to do in which situation, then check_scenarios and "
+                          "propose_scenarios. If a run is going on, follow it with get_scenarios." % (a["workflow"], refused),
+                          refused.status, refused.answer)
         raise
+    return scenario_run(follow([started])[0])
 
 
 @tool("get_scenario_run",
-      "One run of a workflow's scenarios (its id from run_scenarios or get_scenarios): passed or not, and for each "
-      "scenario what was said, how it differs from what was expected, the steps the case went through, the actions it "
-      "took and the approvals it asked, and what it cost.",
+      "One run of a workflow's scenarios (its id from run_scenarios or get_scenarios): how far it got (running, done, "
+      "stopped), passed or not, and for each scenario whether a person approved it, what was said, how it differs from "
+      "what was expected, the steps the case went through, the actions it took and the approvals it asked, and what it "
+      "cost.",
       {"id": S}, ["id"])
 def get_scenario_run(a):
     return scenario_run(call("GET", "/api/scenario-runs/%s" % quote(a["id"])))
+
+
+@tool("stop_scenario_run",
+      "Stop a run of scenarios once the scenario it is on is done. A stopped run passes nothing, so a draft it was for "
+      "still waits for a run that passes.",
+      {"id": S}, ["id"], read_only=False)
+def stop_scenario_run(a):
+    return scenario_run(call("POST", "/api/scenario-runs/%s/stop" % quote(a["id"]), {}))
+
+
+@tool("approve_scenarios",
+      "A person approves scenarios of a workflow as they are worded now (`approve`), or takes approvals back "
+      "(`withdraw`); only approved scenarios hold a change back. Only on the user's explicit word for these scenarios, "
+      "after they read each one, and never for scenarios you wrote on your own: an AI never approves its own criteria. "
+      "The installation refuses an access token (an agent may suggest scenarios, not approve them); the answer then "
+      "says who may approve them in the Control Center.",
+      {"workflow": dict(S, description="workflow key"),
+       "approve": {"type": "array", "items": S, "description": "names of the scenarios the user approves"},
+       "withdraw": {"type": "array", "items": S, "description": "names of the scenarios whose approval is taken back"}},
+      ["workflow"], read_only=False)
+def approve_scenarios(a):
+    body = {k: [str(n) for n in a[k]] for k in ("approve", "withdraw") if a.get(k)}
+    if not body:
+        raise Refused("Say which scenarios the user approves (approve) or takes the approval back from (withdraw), by name.")
+    try:
+        return call("POST", "/api/case-types/%s/scenarios/approval" % quote(a["workflow"]), body)
+    except Refused as refused:
+        if refused.status != 403:
+            raise
+        try:
+            names = ((call("GET", "/api/scenario-rights") or {}).get("approve") or {}).get("people")
+        except Refused:
+            names = None
+        said = ("Nothing was approved: approving scenarios is a person's decision, made in the Control Center on the "
+                "workflow's scenarios")
+        if names:
+            said += "; %s may approve them" % ", ".join(names)
+        raise Refused("%s. The installation said: %s" % (said, refused), refused.status, refused.answer)
 
 
 @tool("read_api",

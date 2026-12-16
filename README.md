@@ -108,9 +108,13 @@ as JSON (`write_scenarios`; `propose_solution` then proposes them with their wor
 (`propose_scenarios`), runs them on what is live or on a draft
 (`run_scenarios`; nothing is sent and no system is called, agents not scripted are asked for real at their cost), and
 shows you the run (`get_scenarios`, `get_scenario_run`): what passed, what did not and how it differs, what it cost.
-The installation applies a draft of a workflow only once its scenarios have passed on exactly that version. Applying
-it anyway (`apply_change` with `despite`, a reason kept in history) is for a person with the right to override; an
-access token never can.
+It says what a run should cost before starting it; a run goes on in the background, and the agent follows it or stops
+it (`stop_scenario_run`). Scenarios the agent writes are suggestions: only those a person approved hold a change back,
+and the agent never approves them itself (`approve_scenarios` only sends your own approval, and the installation
+refuses an access token). The installation applies a draft of a workflow only once its approved scenarios have passed
+on exactly that version, and a refusal names who may apply it anyway (`apply_change` with `despite`, a reason kept in
+history); an access token never can. A change of a workflow with no approved scenarios goes live with a warning that
+nothing checked it, and the agent tells you.
 
 It also sees what is wrong with the installation or works badly in it, and what each problem costs: steps that keep
 failing, connections gone silent, agents people often correct, workflows that hand many cases to people, unusual

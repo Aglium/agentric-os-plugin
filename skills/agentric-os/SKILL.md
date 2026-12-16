@@ -22,7 +22,7 @@ is made of the same few general parts, and you change them through the `agentric
 | Files of a case | Reports, scans and books of figures given to a case, read page by page; found in and quoted by page as its agents do, with what reading and finding cost | `list_case_files`, `search_case_files`, `read_case_file_page`, `give_case_file`, `read_case_file_again`, `remove_case_file` |
 | New workflows | Made from a description | `draft_workflow_from_description`, `get_workflow_launch`, `try_workflow_draft`, `set_workflow_draft_senders` |
 | Examples and exams | Cases with a known right answer, and changes tried on them before they are applied | `list_examples`, `case_examples`, `add_example`, `mark_reference_example`, `remove_example`, `run_exam`, `get_exam`, `stop_exam` |
-| Scenarios | What a workflow has to do, as situations it is tried on (what starts the case, what the systems, agents and people answer, what the case must and must never come to); a draft of it is applied only once they pass on exactly that version | `get_scenarios`, `check_scenarios`, `write_scenarios`, `propose_scenarios`, `run_scenarios`, `get_scenario_run` |
+| Scenarios | What a workflow has to do, as situations it is tried on (what starts the case, what the systems, agents and people answer, what the case must and must never come to); a draft of it is applied only once they pass on exactly that version | `get_scenarios`, `check_scenarios`, `write_scenarios`, `propose_scenarios`, `run_scenarios`, `get_scenario_run`, `stop_scenario_run`, `approve_scenarios` (a person's, only on their word) |
 | Problems | What is wrong with the installation or works badly in it, what it costs, and what was drafted about it | `list_problems`, `get_problem` |
 | Unusual situations and Test run | Situations agents keep meeting, and how a workflow in Test run compares with people | `list_repeating_situations`, `close_situation`, `test_run`, `compare_case` |
 | Why a value is what it is | Each value of a case followed back to its sources: the answer a system gave then, the row of rules, the agent and the words it quoted, the person who changed it and why | `explain_value`, `list_weak_values`, `get_kept_answer`, `get_case_decisions` |
@@ -138,22 +138,32 @@ that matter, before it goes live. So every new workflow and every change of one 
    at its cost, with `mostCost`), what people say, and under `expect` what the row says: how it ends, the actions done
    and never done, the approvals asked, the values held. A read nobody answers fails the scenario, so say what every
    system gives. `check_scenarios` until `ready`, then `propose_scenarios` (or `write_scenarios` into a solution).
+   Scenarios you write are suggestions: only scenarios a person approved hold a change back. The user, or whoever
+   holds the role “Approves scenarios”, reads each one and approves it in the Control Center (or `approve_scenarios`,
+   only on their explicit word for those names). You never approve criteria you wrote yourself, and the installation
+   refuses an access token that tries.
 4. **Build the workflow** with the builders (`check_workflow_plan`, then `propose_workflow` or `write_workflow`).
-5. **Run the scenarios and fix until they pass.** `run_scenarios` with the draft's `changeId` runs them on exactly what
-   it would make live, on a copy rolled back afterwards: nothing is sent, no system is called. Read each failing one
-   (`said`, `differences`, its `steps`), fix the workflow, not the scenario, and run again. Agents asked for real cost
-   money: say what a run costs (`spent`).
+5. **Run the scenarios and fix until they pass.** First say what a run should cost (`get_scenarios` with the draft's
+   `changeId`: `estimate`, and the limit a run stops at); agents asked for real cost money. Then `run_scenarios` with
+   the `changeId` runs them on exactly what it would make live, on a copy rolled back afterwards: nothing is sent, no
+   system is called. A run goes on in the background: `run_scenarios` follows it for up to a minute, then says how far
+   it got; follow it with `get_scenario_run`, or stop it with `stop_scenario_run` (a stopped run passes nothing). Read
+   each failing one (`said`, `differences`, its `steps`), fix the workflow, not the scenario, and run again. Say what
+   the run cost (`spent`).
 6. **Show the evidence.** Give the user the run itself: which scenarios passed, which did not and how they differ, what
    the run cost, and its id (`get_scenario_run`). Never say "I checked it" or "it works" without a run that shows it.
    Say also what the scenarios do not cover, such as the real systems' answers: a case in Test run shows that.
-7. **Apply**, on the user's explicit word, once the run on that draft passed (`apply_change`).
+7. **Apply**, on the user's explicit word, once the run on that draft passed (`apply_change`). A workflow with no
+   approved scenarios goes live with a warning that nothing checked the change (`tellTheUser` in the answer): tell
+   the user, in those words.
 
 The criteria the user approved are never changed to make a run pass. If a criterion itself turns out wrong, say so,
 and change it only as a separate draft of the scenarios (`propose_scenarios`) the user agrees to, with the reason in
-its note. A scenario that does not pass blocks applying: the installation refuses the draft until its scenarios pass.
-Only a person with the right to override may apply it anyway, with a reason that is kept in history (`despite` of
-`apply_change`, only on the user's explicit word and in their words); an access token never can, and you never ask
-the user to override so that you are done.
+its note; a person approves the new wording again. An approved scenario that does not pass blocks applying: the
+installation refuses the draft until its approved scenarios pass on exactly that version, and the refusal names who
+may apply it anyway (the role “Applies changes despite scenarios”). Only such a person may, with a reason that is
+kept in history (`despite` of `apply_change`, only on the user's explicit word and in their words); an access token
+never can. Tell the user who may; never ask them to override so that you are done.
 
 ## The first version of a new workflow
 
@@ -266,8 +276,10 @@ Fix every problem a check gives; do not work around one. A problem names where i
   sets them in the Control Center.
 - Approving an action that touches a real system (`decide_approval`), answering an agent's question (`answer_question`) and retrying a case act for real. Do them only when
   the user asks for that specific one.
-- Applying a draft whose scenarios did not pass is refused, and applying it anyway (`despite`) is refused to an
-  access token: a person with the right decides that in the Control Center, with a reason. Fix the workflow instead.
+- Approving scenarios is refused to an access token: an agent suggests scenarios, a person approves them.
+- Applying a draft whose approved scenarios did not pass is refused, and applying it anyway (`despite`) is refused to
+  an access token: a person with the right, whom the refusal names, decides that in the Control Center, with a reason.
+  Fix the workflow instead.
 - A refusal says what is missing (a right on the access, a problem in the draft, something changed meanwhile). Tell
   the user plainly; do not try a way around it.
 
