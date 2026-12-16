@@ -1031,22 +1031,30 @@ def apply_change(a):
     return applied
 
 
-def who_may_override(refused):
-    """Who may make a held change live anyway, by name: as the refusal says, else as the installation's rights say."""
-    names = refused.answer.get("whoMayOverride")
-    if names is None:
-        try:
-            names = ((call("GET", "/api/scenario-rights") or {}).get("applyDespite") or {}).get("people")
-        except Refused:
-            names = None
-    return names
+def who_holds(right, names=None):
+    """Who holds a right of scenarios (approve, applyDespite), in words: the names given, else as the installation's
+    rights say it (its `said`, such as "anybody who sets the installation up" while nobody is given the role), else
+    None when that cannot be read. An empty list of names never means nobody: while nobody is given the role, anybody
+    who sets the installation up holds it."""
+    if names:
+        return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " or " + names[-1]
+    try:
+        held = (call("GET", "/api/scenario-rights") or {}).get(right) or {}
+    except Refused:
+        return None
+    if held.get("said"):
+        return held["said"]
+    people = held.get("people") or []
+    if people:
+        return who_holds(right, people)
+    return "anybody who sets the installation up"
 
 
 def held_said(refused, change_id=None):
     """A change held back by a workflow's scenarios, or refused to be applied anyway, in words: why, what to do, and who
     may apply it anyway."""
     said = str(refused).rstrip(". ")
-    names = who_may_override(refused)
+    who = who_holds("applyDespite", refused.answer.get("whoMayOverride"))
     if refused.status == 403:
         said = ("Nothing was applied. Applying a change although its scenarios did not pass is a person's decision, "
                 "never an access token's: a person with the right applies it in the Control Center under Changes, with "
@@ -1058,15 +1066,8 @@ def held_said(refused, change_id=None):
             said += " (%s)" % change_id
         said += (": run its scenarios on it (run_scenarios with changeId %s) and fix the workflow until they pass, never "
                  "the scenarios a person approved" % (change_id or "of the draft"))
-    if names:
-        said += ". Only %s may apply it anyway, in the Control Center under Changes, with the reason; whether to ask " \
-                "them is the user's decision" % ", ".join(names)
-    elif names is None and refused.status != 403:
-        said += ". Only a person with the right may apply it anyway, in the Control Center under Changes, with the " \
-                "reason; whether to ask for that is the user's decision"
-    elif names is not None:
-        said += ". Nobody may apply it anyway now: a person who sets the installation up gives someone the role " \
-                "“Applies changes despite scenarios” on the People screen"
+    said += ". %s may apply it anyway, in the Control Center under Changes, with the reason; whether to ask for that is " \
+            "the user's decision" % (who[0].upper() + who[1:] if who else "Only a person with the right")
     return said + "."
 
 
@@ -1357,15 +1358,21 @@ def scenario_run(answer):
 
 
 def follow(runs):
-    """Follows runs started in the background until each has ended or the time to wait is up; the runs as they are."""
+    """Follows runs started in the background until each has ended or the time to wait is up: (the runs as they last
+    were, what stopped the following or None). A refusal while following leaves the runs going on in the background."""
     deadline = time.monotonic() + FOLLOW_SECONDS
     runs = list(runs)
     while any(isinstance(r, dict) and r.get("state") == "running" and r.get("id") for r in runs) \
             and time.monotonic() < deadline:
         time.sleep(2)
-        runs = [call("GET", "/api/scenario-runs/%s" % quote(r["id"]))
-                if isinstance(r, dict) and r.get("state") == "running" and r.get("id") else r for r in runs]
-    return runs
+        try:
+            runs = [call("GET", "/api/scenario-runs/%s" % quote(r["id"]))
+                    if isinstance(r, dict) and r.get("state") == "running" and r.get("id") else r for r in runs]
+        except Refused as refused:
+            going = ", ".join(str(r.get("id")) for r in runs if isinstance(r, dict) and r.get("state") == "running")
+            return runs, ("Following the run stopped: %s. It goes on in the background: get_scenario_run with id %s "
+                          "follows it." % (str(refused).rstrip(". "), going))
+    return runs, None
 
 
 @tool("get_scenarios",
@@ -1406,22 +1413,69 @@ def get_scenarios(a):
     return lead
 
 
+def waiting_criteria(workflows, besides=None):
+    """Drafts of scenarios (workflow-scenarios) that wait for the given workflows, in words: until such a draft is
+    applied and a person approves its scenarios, they hold nothing back and a run is no evidence of them."""
+    said = []
+    for key in sorted({w for w in workflows if w}):
+        try:
+            drafts = call("GET", "/api/changes", query={"status": "DRAFT", "kind": "workflow-scenarios", "target": key})
+        except Refused:
+            continue
+        if isinstance(drafts, dict):
+            drafts = drafts.get("changes") or drafts.get("items") or []
+        for draft in drafts if isinstance(drafts, list) else []:
+            if isinstance(draft, dict) and draft.get("id") and draft.get("id") != besides:
+                said.append("A draft of the scenarios of “%s” (%s) waits: until it is applied and a person approves them, "
+                            "what it says holds nothing back, so this run is evidence only of the scenarios a person "
+                            "approved (`approved` of each result). Show the user the change of criteria it makes."
+                            % (key, draft["id"]))
+    return said
+
+
+def run_estimate(a):
+    """What a run asked for would cost before it starts, as the installation says it: (estimate or None, limit or None,
+    the workflows it runs)."""
+    try:
+        if a.get("changeId"):
+            told = call("GET", "/api/changes/%s/scenarios" % quote(a["changeId"]))
+            workflows = [w.get("workflow") for w in (told or {}).get("workflows") or [] if isinstance(w, dict)]
+        else:
+            told = call("GET", "/api/case-types/%s/scenarios" % quote(a["workflow"]))
+            workflows = [a["workflow"]]
+    except Refused:
+        return None, None, [a.get("workflow")]
+    told = told if isinstance(told, dict) else {}
+    return told.get("estimate"), told.get("limit"), workflows
+
+
 @tool("run_scenarios",
       "Run a workflow's scenarios, on a copy rolled back afterwards: nothing is sent and no system is called, every "
       "answer comes from the scenario; agents the scenario does not script are asked for real, at what they cost, and a "
-      "run stops at the installation's limit. Tell the user what it should cost first (get_scenarios). With `changeId`, "
-      "on what that draft would make live (each workflow it changes that has scenarios); a draft is applied only once "
-      "its run passed. With `workflow`, on what is live now. A run goes on in the background: this follows it for up to "
-      "a minute and then says how far it got; get_scenario_run follows it on. Show the user the run as it comes: what "
+      "run stops at the installation's limit. A run that should cost money, or whose cost is not known, starts only "
+      "with `costAgreed: true`, once the user agreed to what this tool said it should cost. With `changeId`, on what "
+      "that draft would make live (each workflow it changes that has scenarios); a draft is applied only once its run "
+      "passed. With `workflow`, on what is live now. A run goes on in the background: this follows it for up to a "
+      "minute and then says how far it got; get_scenario_run follows it on. Show the user the run as it comes: what "
       "passed, what did not and how it differs, what it cost. Never say a workflow works without such a run. Needs an "
       "access that may propose changes.",
-      {"changeId": S, "workflow": dict(S, description="workflow key, to run on what is live")}, read_only=False)
+      {"changeId": S, "workflow": dict(S, description="workflow key, to run on what is live"),
+       "costAgreed": dict(B, description="the user agreed to what the run should cost, as this tool said it")},
+      read_only=False)
 def run_scenarios(a):
+    if not a.get("changeId") and not a.get("workflow"):
+        raise Refused("Say which draft to run the scenarios on (changeId), or which workflow to run them on as it is "
+                      "live (workflow).")
+    estimate, limit, workflows = run_estimate(a)
+    if estimate != 0 and not a.get("costAgreed"):
+        return {"run": "not started: the run " + cost_said(estimate, limit) + ". Tell the user and run it again with "
+                       "costAgreed: true once they agree.", "estimate": estimate, "limit": limit}
     if a.get("changeId"):
         answer = call("POST", "/api/changes/%s/scenarios/run" % quote(a["changeId"]), {})
         if not isinstance(answer, dict) or not isinstance(answer.get("workflows"), list):
             return answer
-        runs = [scenario_run(r) for r in follow(answer["workflows"])]
+        followed, stopped = follow(answer["workflows"])
+        runs = [scenario_run(r) for r in followed]
         if not runs:
             return dict(answer, run=answer.get("said") or "The draft changes no workflow that has scenarios: nothing to run.")
         running = [r for r in runs if r.get("state") == "running"]
@@ -1433,14 +1487,17 @@ def run_scenarios(a):
         else:
             said = "did not pass: %s" % "; ".join("%s %s" % (r.get("workflow"), r.get("run")) for r in runs if not r.get("passed"))
         lead = {"run": said, "passed": not running and all(r.get("passed") for r in runs), "spent": spent,
-                "estimate": answer.get("estimate"), "changeId": answer.get("changeId") or a["changeId"], "workflows": runs}
+                "estimate": answer.get("estimate", estimate), "changeId": answer.get("changeId") or a["changeId"]}
+        if stopped:
+            lead["following"] = stopped
+        waiting = waiting_criteria(workflows + [r.get("workflow") for r in followed if isinstance(r, dict)], a["changeId"])
+        if waiting:
+            lead["criteriaWaiting"] = waiting
+        lead["workflows"] = runs
         if answer.get("said"):
             lead["said"] = answer["said"]
         lead.update({k: v for k, v in answer.items() if k not in lead})
         return lead
-    if not a.get("workflow"):
-        raise Refused("Say which draft to run the scenarios on (changeId), or which workflow to run them on as it is "
-                      "live (workflow).")
     try:
         started = call("POST", "/api/case-types/%s/scenarios/run" % quote(a["workflow"]), {})
     except Refused as refused:
@@ -1450,7 +1507,15 @@ def run_scenarios(a):
                           "propose_scenarios. If a run is going on, follow it with get_scenarios." % (a["workflow"], refused),
                           refused.status, refused.answer)
         raise
-    return scenario_run(follow([started])[0])
+    followed, stopped = follow([started])
+    run = scenario_run(followed[0])
+    if isinstance(run, dict):
+        if stopped:
+            run = dict({"following": stopped}, **run)
+        waiting = waiting_criteria([a["workflow"]])
+        if waiting:
+            run["criteriaWaiting"] = waiting
+    return run
 
 
 @tool("get_scenario_run",
@@ -1475,29 +1540,35 @@ def stop_scenario_run(a):
       "A person approves scenarios of a workflow as they are worded now (`approve`), or takes approvals back "
       "(`withdraw`); only approved scenarios hold a change back. Only on the user's explicit word for these scenarios, "
       "after they read each one, and never for scenarios you wrote on your own: an AI never approves its own criteria. "
-      "The installation refuses an access token (an agent may suggest scenarios, not approve them); the answer then "
-      "says who may approve them in the Control Center.",
+      "Taking an approval back lets changes through that it held back, so it needs the right to apply changes despite "
+      "scenarios and a reason. The installation refuses an access token (an agent may suggest scenarios, not approve "
+      "them); the answer then says who may in the Control Center.",
       {"workflow": dict(S, description="workflow key"),
        "approve": {"type": "array", "items": S, "description": "names of the scenarios the user approves"},
-       "withdraw": {"type": "array", "items": S, "description": "names of the scenarios whose approval is taken back"}},
+       "withdraw": {"type": "array", "items": S, "description": "names of the scenarios whose approval is taken back; "
+                                                               "needs the right to apply changes despite scenarios"},
+       "reason": dict(S, description="for withdraw: why, in the user's words; kept in history")},
       ["workflow"], read_only=False)
 def approve_scenarios(a):
     body = {k: [str(n) for n in a[k]] for k in ("approve", "withdraw") if a.get(k)}
     if not body:
         raise Refused("Say which scenarios the user approves (approve) or takes the approval back from (withdraw), by name.")
+    if body.get("withdraw"):
+        if not str(a.get("reason") or "").strip():
+            raise Refused("Nothing was changed: taking an approval back needs the reason, in the user's words; it is kept "
+                          "in history.")
+        body["reason"] = str(a["reason"]).strip()
     try:
         return call("POST", "/api/case-types/%s/scenarios/approval" % quote(a["workflow"]), body)
     except Refused as refused:
         if refused.status != 403:
             raise
-        try:
-            names = ((call("GET", "/api/scenario-rights") or {}).get("approve") or {}).get("people")
-        except Refused:
-            names = None
-        said = ("Nothing was approved: approving scenarios is a person's decision, made in the Control Center on the "
-                "workflow's scenarios")
-        if names:
-            said += "; %s may approve them" % ", ".join(names)
+        withdrawing = bool(body.get("withdraw"))
+        who = who_holds("applyDespite" if withdrawing else "approve")
+        said = ("Nothing was changed: %s is a person's decision, made in the Control Center on the workflow's scenarios"
+                % ("taking an approval back" if withdrawing else "approving scenarios"))
+        if who:
+            said += "; %s may" % who
         raise Refused("%s. The installation said: %s" % (said, refused), refused.status, refused.answer)
 
 
@@ -2098,8 +2169,10 @@ def propose_solution(a):
             payload["tenantId"] = case_type["tenantId"]
         propose("workflow", case_type["key"], payload, "the workflow %s" % case_type["key"] + ("" if here else ", in Test run"))
         if case_type.get("scenarios"):
-            scenarios, _ = build_solution.read_scenarios(folder, case_type["scenarios"])
-            if scenarios is None:
+            scenarios, wrong = build_solution.read_scenarios(folder, case_type["scenarios"])
+            if wrong:
+                not_proposed.append("the scenarios of the workflow %s: %s" % (case_type["key"], wrong))
+            elif scenarios is None:
                 not_proposed.append("the scenarios of the workflow %s (%s), which are YAML: propose_scenarios with them"
                                     % (case_type["key"], case_type["scenarios"]))
             else:

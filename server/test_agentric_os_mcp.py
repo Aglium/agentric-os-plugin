@@ -231,22 +231,62 @@ class Scenarios(unittest.TestCase):
         self.assertIn("steps", said["results"][0])
         self.assertEqual(said["runBy"], "agent")
 
+    def installation(self, answers, estimate=0.0, drafts=None, rights=None):
+        """A stand-in installation: the scenarios' estimate, the runs as they go (answers, in turn), drafts waiting."""
+        posted, gotten = [], []
+
+        def call(method, path, body=None, query=None):
+            if path == "/api/scenario-rights":
+                if rights is None:
+                    raise server.Refused("not there", 404, {})
+                return rights
+            if method == "GET" and path == "/api/changes":
+                return drafts or []
+            if method == "GET" and path.endswith("/scenarios"):
+                return {"estimate": estimate, "limit": 2.0, "workflows": [{"workflow": "orderThanks"}]}
+            (posted if method == "POST" else gotten).append(path)
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        self.posted, self.gotten = posted, gotten
+        return mock.patch.object(server, "call", side_effect=call)
+
     def test_a_run_started_in_the_background_is_followed_to_its_end(self):
-        answers = [started(RUN), started(RUN), copy.deepcopy(RUN)]
-        with mock.patch.object(server, "call", side_effect=lambda *x, **k: answers.pop(0)) as called:
+        with self.installation([started(RUN), started(RUN), copy.deepcopy(RUN)]):
             said = server.run_scenarios({"workflow": "orderThanks"})
-        self.assertEqual(called.call_args_list[0].args, ("POST", "/api/case-types/orderThanks/scenarios/run", {}))
-        self.assertEqual(called.call_args_list[-1].args, ("GET", "/api/scenario-runs/r1"))
+        self.assertEqual(self.posted, ["/api/case-types/orderThanks/scenarios/run"])
+        self.assertEqual(self.gotten[-1], "/api/scenario-runs/r1")
         self.assertEqual(said["state"], "done")
         self.assertFalse(said["passed"])
+        self.assertNotIn("criteriaWaiting", said)
+
+    def test_a_run_that_costs_money_or_an_unknown_amount_waits_for_the_users_word(self):
+        for estimate in (0.3, None):
+            with self.installation([copy.deepcopy(RUN)], estimate=estimate):
+                said = server.run_scenarios({"workflow": "orderThanks"})
+            self.assertEqual(self.posted, [], estimate)
+            self.assertTrue(said["run"].startswith("not started"))
+            self.assertIn("costAgreed", said["run"])
+        self.assertIn("not known beforehand", said["run"])
+        with self.installation([copy.deepcopy(RUN)], estimate=0.3):
+            said = server.run_scenarios({"workflow": "orderThanks", "costAgreed": True})
+        self.assertEqual(self.posted, ["/api/case-types/orderThanks/scenarios/run"])
 
     def test_a_run_still_going_says_how_far_it_got_and_how_to_follow_it(self):
-        going = dict(started(RUN), done=1)
-        with mock.patch.object(server, "FOLLOW_SECONDS", 0), mock.patch.object(server, "call", return_value=going):
+        with mock.patch.object(server, "FOLLOW_SECONDS", 0), self.installation([dict(started(RUN), done=1)]):
             said = server.run_scenarios({"workflow": "orderThanks"})
         self.assertIn("running: 1 of 2 scenarios done", said["run"])
         self.assertIn("get_scenario_run with id r1", said["run"])
         self.assertIn("stop_scenario_run", said["run"])
+
+    def test_a_refusal_while_following_leaves_the_run_and_says_how_to_follow_it(self):
+        with self.installation([started(RUN), server.Refused("The installation did not answer within 60 seconds.")]):
+            said = server.run_scenarios({"workflow": "orderThanks"})
+        self.assertEqual(said["state"], "running")
+        self.assertEqual(said["id"], "r1")
+        self.assertIn("did not answer", said["following"])
+        self.assertIn("get_scenario_run with id r1", said["following"])
 
     def test_a_stopped_run_passes_nothing(self):
         with mock.patch.object(server, "call", return_value=dict(RUN, state="stopped", said="stopped at the limit")) as called:
@@ -254,20 +294,26 @@ class Scenarios(unittest.TestCase):
         self.assertEqual(called.call_args.args, ("POST", "/api/scenario-runs/r1/stop", {}))
         self.assertIn("passes nothing", said["run"])
 
-    def test_a_run_on_a_draft_follows_each_workflow(self):
+    def test_a_run_on_a_draft_follows_each_workflow_and_says_criteria_waiting(self):
         answers = [{"changeId": "c1", "workflows": [started(RUN)], "passed": False, "spent": 0, "said": "started"},
                    copy.deepcopy(RUN)]
-        with mock.patch.object(server, "call", side_effect=lambda *x, **k: answers.pop(0)) as called:
+        with self.installation(answers, drafts=[{"id": "s7", "kind": "workflow-scenarios", "target": "orderThanks"}]):
             said = server.run_scenarios({"changeId": "c1"})
-        self.assertEqual(called.call_args_list[0].args, ("POST", "/api/changes/c1/scenarios/run", {}))
+        self.assertEqual(self.posted, ["/api/changes/c1/scenarios/run"])
         self.assertFalse(said["passed"])
         self.assertTrue(said["run"].startswith("did not pass: Thank a customer"))
         self.assertEqual(said["workflows"][0]["results"][0]["name"], "An order not found")
-        with mock.patch.object(server, "call", return_value={"changeId": "c1", "workflows": []}):
+        self.assertIn("(s7) waits", said["criteriaWaiting"][0])
+        self.assertIn("approved", said["criteriaWaiting"][0])
+        with self.installation([{"changeId": "c1", "workflows": []}]):
             self.assertIn("nothing to run", server.run_scenarios({"changeId": "c1"})["run"])
+        # the scenarios draft run itself is not said to be waiting beside itself
+        with self.installation([{"changeId": "s7", "workflows": [copy.deepcopy(RUN)]}],
+                               drafts=[{"id": "s7", "kind": "workflow-scenarios", "target": "orderThanks"}]):
+            self.assertNotIn("criteriaWaiting", server.run_scenarios({"changeId": "s7"}))
 
     def test_a_workflow_that_cannot_be_run_says_why_and_how_on(self):
-        with mock.patch.object(server, "call", side_effect=server.Refused("it has no scenarios", 409, {})):
+        with self.installation([server.Refused("it has no scenarios", 409, {})]):
             with self.assertRaises(server.Refused) as refused:
                 server.run_scenarios({"workflow": "orderThanks"})
         self.assertIn("it has no scenarios", str(refused.exception))
@@ -302,18 +348,30 @@ class Scenarios(unittest.TestCase):
         with mock.patch.object(server, "call", return_value={"a": {"by": "Ann"}}) as called:
             server.approve_scenarios({"workflow": "w", "approve": ["a"]})
         self.assertEqual(called.call_args.args, ("POST", "/api/case-types/w/scenarios/approval", {"approve": ["a"]}))
-
-        def call(method, path, body=None, query=None):
-            if path == "/api/scenario-rights":
-                return {"approve": {"role": "Approves scenarios", "people": ["Ann Lee"]}}
-            raise server.Refused("an agent may suggest scenarios, not approve them", 403, {})
-        with mock.patch.object(server, "call", side_effect=call):
+        rights = {"approve": {"role": "Approves scenarios", "people": ["Ann Lee"], "said": "Ann Lee"},
+                  "applyDespite": {"role": "Applies changes despite scenarios", "people": [],
+                                   "said": "anybody who sets the installation up"}}
+        refusal = server.Refused("an agent may suggest scenarios, not approve them", 403, {})
+        with self.installation([refusal], rights=rights):
             with self.assertRaises(server.Refused) as refused:
                 server.approve_scenarios({"workflow": "w", "approve": ["a"]})
-        self.assertIn("Nothing was approved", str(refused.exception))
-        self.assertIn("Ann Lee may approve", str(refused.exception))
+        self.assertIn("Nothing was changed", str(refused.exception))
+        self.assertIn("Ann Lee may", str(refused.exception))
+        with self.installation([refusal], rights=rights):
+            with self.assertRaises(server.Refused) as refused:
+                server.approve_scenarios({"workflow": "w", "withdraw": ["a"], "reason": "the rule changed"})
+        self.assertIn("anybody who sets the installation up may", str(refused.exception))
+        self.assertNotIn("Nobody", str(refused.exception))
         with self.assertRaises(server.Refused):
             server.approve_scenarios({"workflow": "w"})
+
+    def test_taking_an_approval_back_needs_a_reason(self):
+        with mock.patch.object(server, "call", return_value={}) as called:
+            with self.assertRaises(server.Refused) as refused:
+                server.approve_scenarios({"workflow": "w", "withdraw": ["a"]})
+            self.assertIn("needs the reason", str(refused.exception))
+            server.approve_scenarios({"workflow": "w", "withdraw": ["a"], "reason": " the rule changed "})
+        self.assertEqual(called.call_args.args[2], {"withdraw": ["a"], "reason": "the rule changed"})
 
     def test_scenarios_are_proposed_as_a_draft_of_their_own_kind(self):
         scenarios = {"scenarios": [{"name": "Paid", "situation": {"event": {"type": "order.paid"}}, "expect": {"ends": "done"}}]}
@@ -339,18 +397,14 @@ class Scenarios(unittest.TestCase):
         with mock.patch.object(server, "call", return_value={"id": "c1", "kind": "rules", "status": "APPLIED"}) as called:
             server.apply_change({"id": "c1", "despite": " the supplier is down until Monday "})
         self.assertEqual(called.call_args.args[2], {"askAgain": False, "despite": "the supplier is down until Monday"})
-
-        def call(method, path, body=None, query=None):
-            if path == "/api/scenario-rights":
-                return {"applyDespite": {"role": "Applies changes despite scenarios", "people": ["Ann Lee"]}}
-            raise server.Refused("only people may override", 403, {})
-        with mock.patch.object(server, "call", side_effect=call):
+        rights = {"applyDespite": {"role": "Applies changes despite scenarios", "people": ["Ann Lee"], "said": "Ann Lee"}}
+        with self.installation([server.Refused("only people may override", 403, {})], rights=rights):
             with self.assertRaises(server.Refused) as refused:
                 server.apply_change({"id": "c1", "despite": "because"})
         said = str(refused.exception)
         self.assertIn("never an access token's", said)
         self.assertIn("Control Center", said)
-        self.assertIn("Only Ann Lee may apply it anyway", said)
+        self.assertIn("Ann Lee may apply it anyway", said)
         with self.assertRaises(server.Refused) as refused:
             server.apply_change({"id": "c1", "despite": "  "})
         self.assertIn("needs the reason", str(refused.exception))
@@ -358,18 +412,26 @@ class Scenarios(unittest.TestCase):
     def test_a_change_held_back_names_who_may_apply_it_anyway(self):
         held = server.Refused("Not accepted, what is wrong: “An order not found” has not passed on this version", 422,
                               {"held": True, "mayOverride": False, "whoMayOverride": ["Ann Lee", "Bo Chen"]})
-        with mock.patch.object(server, "call", side_effect=held):
+        with self.installation([held]):
             with self.assertRaises(server.Refused) as refused:
                 server.apply_change({"id": "c1"})
         said = str(refused.exception)
         self.assertIn("run_scenarios with changeId c1", said)
-        self.assertIn("Only Ann Lee, Bo Chen may apply it anyway", said)
+        self.assertIn("Ann Lee or Bo Chen may apply it anyway", said)
         self.assertIn("user's decision", said)
-        nobody = server.Refused("held", 422, {"held": True, "mayOverride": False, "whoMayOverride": []})
-        with mock.patch.object(server, "call", side_effect=nobody):
+        # nobody given the role: anybody who sets the installation up may, never "nobody"
+        everybody = {"applyDespite": {"role": "Applies changes despite scenarios", "people": [],
+                                      "said": "anybody who sets the installation up"}}
+        nobody_named = server.Refused("held", 422, {"held": True, "mayOverride": False, "whoMayOverride": []})
+        with self.installation([nobody_named], rights=everybody):
             with self.assertRaises(server.Refused) as refused:
                 server.apply_change({"id": "c1"})
-        self.assertIn("Nobody may apply it anyway now", str(refused.exception))
+        self.assertIn("Anybody who sets the installation up may apply it anyway", str(refused.exception))
+        self.assertNotIn("Nobody", str(refused.exception))
+        with self.installation([nobody_named]):
+            with self.assertRaises(server.Refused) as refused:
+                server.apply_change({"id": "c1"})
+        self.assertIn("Only a person with the right may apply it anyway", str(refused.exception))
         kept = server.Refused("held", 422, {"held": True, "changeId": "d9", "whoMayOverride": ["Ann Lee"]})
         self.assertIn("run_scenarios with changeId d9", server.held_said(kept))
 
@@ -506,6 +568,34 @@ class SolutionProposed(unittest.TestCase):
         self.assertIn("the scenarios of the workflow paid", said["applyInThisOrder"])
         self.assertIn("old.yaml", json.dumps(said["notProposed"]))
         self.assertIn("propose_scenarios", json.dumps(said["notProposed"]))
+
+    def test_a_scenarios_file_that_cannot_be_read_is_said_not_proposed_and_why(self):
+        with tempfile.TemporaryDirectory() as folder:
+            os.makedirs(os.path.join(folder, "workflows"))
+            os.makedirs(os.path.join(folder, "scenarios"))
+            with open(os.path.join(folder, "workflows", "w.bpmn20.xml"), "w") as f:
+                f.write("<definitions/>")
+            with open(os.path.join(folder, "scenarios", "empty.json"), "w") as f:
+                f.write("")
+            solution = {"solution": "s", "caseTypes": [
+                {"key": "gone", "processKey": "w", "process": "workflows/w.bpmn20.xml", "scenarios": "scenarios/gone.json"},
+                {"key": "empty", "processKey": "w", "process": "workflows/w.bpmn20.xml", "scenarios": "scenarios/empty.json"}]}
+            posted = []
+
+            def call(method, path, body=None, query=None):
+                if method == "POST":
+                    posted.append(body)
+                    return {"id": "d%d" % len(posted)}
+                return []
+
+            check = mock.patch.object(server.build_solution, "check", return_value=mock.Mock(problems=[]))
+            with check, mock.patch.object(server, "call", side_effect=call), mock.patch.object(server, "schema_said", side_effect=lambda x: x):
+                said = server.propose_solution({"folder": folder, "solution": solution, "note": "why"})
+        self.assertEqual([b["kind"] for b in posted], ["workflow", "workflow"])
+        not_proposed = json.dumps(said["notProposed"], ensure_ascii=False)
+        self.assertIn("gone.json, which are not in", not_proposed)
+        self.assertIn("empty.json are empty", not_proposed)
+        self.assertNotIn("YAML", not_proposed)
 
     def test_a_conflict_that_is_not_about_sameness_is_still_said(self):
         with tempfile.TemporaryDirectory() as folder:

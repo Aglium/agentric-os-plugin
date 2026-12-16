@@ -141,19 +141,26 @@ that matter, before it goes live. So every new workflow and every change of one 
    Scenarios you write are suggestions: only scenarios a person approved hold a change back. The user, or whoever
    holds the role “Approves scenarios”, reads each one and approves it in the Control Center (or `approve_scenarios`,
    only on their explicit word for those names). You never approve criteria you wrote yourself, and the installation
-   refuses an access token that tries.
+   refuses an access token that tries. Scenarios that come installed with a solution or a configuration archive arrive
+   approved, on purpose (whoever ships them vouches for them); proposed as drafts, they wait for a person. Taking an
+   approval back lets changes through, so it needs the right to apply changes despite scenarios and a reason.
 4. **Build the workflow** with the builders (`check_workflow_plan`, then `propose_workflow` or `write_workflow`).
-5. **Run the scenarios and fix until they pass.** First say what a run should cost (`get_scenarios` with the draft's
-   `changeId`: `estimate`, and the limit a run stops at); agents asked for real cost money. Then `run_scenarios` with
-   the `changeId` runs them on exactly what it would make live, on a copy rolled back afterwards: nothing is sent, no
-   system is called. A run goes on in the background: `run_scenarios` follows it for up to a minute, then says how far
+5. **Run the scenarios and fix until they pass.** A run counts as evidence only of scenarios that are applied and
+   approved by a person: while a draft of the scenarios waits (`criteriaWaiting` in the run), have it applied and the
+   scenarios approved first, and show the user the change of criteria it makes. Say what a run should cost
+   (`get_scenarios` with the draft's `changeId`: `estimate`, and the limit a run stops at); agents asked for real cost
+   money. When it costs anything, or nobody can tell, run only once the user agreed (`costAgreed: true`; without it
+   `run_scenarios` starts nothing and says the cost). Then `run_scenarios` with the `changeId` runs them on exactly what
+   it would make live, on a copy rolled back afterwards: nothing is sent, no system is called. A run goes on in the background: `run_scenarios` follows it for up to a minute, then says how far
    it got; follow it with `get_scenario_run`, or stop it with `stop_scenario_run` (a stopped run passes nothing). Read
    each failing one (`said`, `differences`, its `steps`), fix the workflow, not the scenario, and run again. Say what
    the run cost (`spent`).
-6. **Show the evidence.** Give the user the run itself: which scenarios passed, which did not and how they differ, what
-   the run cost, and its id (`get_scenario_run`). Never say "I checked it" or "it works" without a run that shows it.
+6. **Show the evidence.** Give the user the run itself: which scenarios passed, which did not and how they differ,
+   which of them a person approved (`approved` of each result; only those hold anything), what the run cost, and its
+   id (`get_scenario_run`). Never say "I checked it" or "it works" without a run that shows it.
    Say also what the scenarios do not cover, such as the real systems' answers: a case in Test run shows that.
-7. **Apply**, on the user's explicit word, once the run on that draft passed (`apply_change`). A workflow with no
+7. **Apply**, on the user's explicit word, once the run on that draft passed (`apply_change`). Switching a workflow
+   from Test run to Live is a change like any other and is held back the same way. A workflow with no
    approved scenarios goes live with a warning that nothing checked the change (`tellTheUser` in the answer): tell
    the user, in those words.
 
