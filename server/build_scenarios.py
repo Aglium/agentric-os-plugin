@@ -145,21 +145,23 @@ def check(schema, given, known=None, plan=None):
     for i, scenario in enumerate(scenarios.get("scenarios") if isinstance(scenarios.get("scenarios"), list) else []):
         expect = scenario.get("expect") if isinstance(scenario, dict) else None
         if isinstance(expect, dict) and expect.get("opens") is False:
-            beside = [k for k in expect if k not in ("opens", "neverDone", "mostCost")]
+            beside = [k for k in expect if k not in ("opens", "neverDone", "mostCost", "covers")]
             if beside:
                 name = str(scenario.get("name") or "").strip()
                 report.problem("scenarios[%s].expect" % (name or i), "%s expects the event to open no case (opens: "
                                "false), so nothing runs, yet says what the case does (%s): beside opens: false only "
-                               "neverDone and mostCost may be said. Drop them, or write the case that opens as a "
+                               "neverDone, mostCost and covers may be said. Drop them, or write the case that opens as a "
                                "scenario of its own" % ("The scenario “%s”" % name if name else "Scenario %d" % (i + 1),
                                                         ", ".join(beside)))
                 nothing.add("scenarios[%d].expect" % i)
         if isinstance(expect, dict) and not any(expect.get(k) not in (None, [], {}, "") for k in EXPECTED):
             name = str(scenario.get("name") or "").strip()
+            alone = [k for k in ("mostCost", "covers") if expect.get(k) not in (None, [])]
             report.problem("scenarios[%s]" % (name or i), "%s says nothing the case has to come to%s: say at least one "
                            "of opens, ends, outcome, actionsDone, neverDone, approvalsAsked, neverAsked, readsDone or values"
                            % ("The scenario “%s”" % name if name else "Scenario %d" % (i + 1),
-                              " (mostCost alone checks nothing of what the case does)" if expect.get("mostCost") is not None else ""))
+                              " (%s alone check%s nothing of what the case does)" % (" and ".join(alone), "" if len(alone) > 1 else "s")
+                              if alone else ""))
             nothing.add("scenarios[%d].expect" % i)
         for part, files in files_of(scenario):
             for j, file in enumerate(files):
@@ -177,6 +179,10 @@ def check(schema, given, known=None, plan=None):
         elif ".world.people.approvals." in where and what.endswith("it can be one of: approve, decline"):
             what = ("has to be approve, decline, or {approve: {changes: {name: value}, reason}} for a person who changes "
                     "some of the action's values while approving")
+        elif ".expect.covers[" in where and "is not written as it should be" in what:
+            what = ("%s is not the id of a situation the workflow is obliged to have checked: take it as get_obligations "
+                    "gives it, <workflow>/<step>/<kind>[:<detail>], such as orderThanks/send/approval:declined"
+                    % what.split(" is not written", 1)[0])
         elif what == "has to be “True”":
             what = "is only ever true: leave it out otherwise"
         report.problem(where or "scenarios", what)
@@ -317,6 +323,16 @@ def check(schema, given, known=None, plan=None):
             report.warn("%s.world.people" % at, "%s has a person take the case over, but the workflow asks no agent: "
                                                 "there is nothing to take over from" % called)
 
+        obligations = known.get("obligations")
+        for ref in expect.get("covers") or []:
+            if obligations is not None and ref not in obligations:
+                report.warn("%s.expect.covers" % at, "%s is meant to check “%s”, which is not among the situations the "
+                                                     "workflow is obliged to have checked: the run fails it. Take the ids "
+                                                     "from get_obligations" % (called, ref))
+        if expect.get("covers") and not any(expect.get(k) is not None for k in ("ends", "outcome", "opens")):
+            report.warn("%s.expect" % at, "%s names what it is meant to check (covers) but not how the case ends (ends "
+                                          "or outcome) or whether it opens (opens): only a scenario that says one of "
+                                          "them counts as checking a situation" % called)
         if expect.get("inOrder") and len(expect.get("actionsDone") or []) < 2:
             report.warn("%s.expect" % at, "%s says the actions are in order, but lists fewer than two" % called)
         for ref in expect.get("neverAsked") or []:

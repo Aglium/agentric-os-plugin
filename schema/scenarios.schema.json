@@ -325,6 +325,16 @@
               "type": "object",
               "description": "Values the case has to hold at the end, by their name in the workflow, such as decision.outcome; a value the workflow does not hold is looked for in the workflows it ran, the latest first; those not named may be anything. At least one is named. A value is compared as a person would: text without regard to upper and lower case, \"42\" the same as 42, null as not set; a set of named values fits when the values it names fit, a list only when it is the same list."
             },
+            "covers": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "pattern": "^[^/\\s]+/[^/\\s]+/[A-Za-z]+(:\\S+)?$",
+                "description": "An obligation of the workflow by its id, as obligations.json writes it: <workflow>/<element>/<kind>[:<detail>], such as flightCheck/take-claim/refused or flightCheck/still-waiting/way:f5"
+              },
+              "description": "What the scenario is meant to check: obligations of the workflow, or of a workflow it runs, the run has to go through. A scenario whose run does not go through one of them does not pass, and says which. It checks nothing on its own: say how the case ends, or what it does, beside it."
+            },
             "mostCost": {
               "type": "number",
               "minimum": 0,
@@ -332,10 +342,10 @@
             },
             "opens": {
               "type": "boolean",
-              "description": "Whether the event opens a case of the workflow, as it would live: its type is one the workflow starts on, the workflow's condition for starting holds on it (with the scenario's details), and a new message comes by a channel the workflow takes. false: it must open none, and nothing runs; besides it only neverDone and mostCost may be said. true: it must open one, and the case runs as usual"
+              "description": "Whether the event opens a case of the workflow, as it would live: its type is one the workflow starts on, the workflow's condition for starting holds on it (with the scenario's details), and a new message comes by a channel the workflow takes. false: it must open none, and nothing runs; besides it only neverDone, mostCost and covers may be said. true: it must open one, and the case runs as usual"
             }
           },
-          "description": "What the case has to come to; what is not said is not looked at. At least one of opens, ends, outcome, actionsDone, neverDone, approvalsAsked, neverAsked, readsDone and values is said; mostCost alone checks nothing of what the case does. What the workflows the case runs do counts as the case's. With opens: false nothing runs, so only neverDone and mostCost may be said beside it.",
+          "description": "What the case has to come to; what is not said is not looked at. At least one of opens, ends, outcome, actionsDone, neverDone, approvalsAsked, neverAsked, readsDone and values is said; mostCost and covers alone check nothing of what the case does. What the workflows the case runs do counts as the case's. With opens: false nothing runs, so only neverDone, mostCost and covers may be said beside it.",
           "anyOf": [
             {
               "required": [

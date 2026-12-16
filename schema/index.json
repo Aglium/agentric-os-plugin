@@ -8,6 +8,7 @@
     "solution.schema.json": "JSON Schema of solution.yaml",
     "calculation.schema.json": "JSON Schema of a calculation file",
     "scenarios.schema.json": "JSON Schema of a workflow's scenarios: the situations it is tried on, what the systems, agents and people answer in each, and what the case has to come to",
+    "obligations.json": "What a workflow is obliged to have checked by its scenarios: the kinds of obligation, the form of their ids, what goes through each, and which hold a change back",
     "rules.json": "A table of rules (DMN): how it is read, which cells the engine reads, and a policy that judges commands",
     "connector.schema.json": "JSON Schema of a connection's description, connector.yaml",
     "connection-kinds.json": "Kinds of connection (provides:) and what every connection of a kind offers and tells",

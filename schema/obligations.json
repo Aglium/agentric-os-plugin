@@ -1,0 +1,127 @@
+{
+  "description": "What a workflow is obliged to have checked: the situations the installation works out from what is published (the workflow's drawing, the workflows it runs, the tables of rules it asks, its approval rules, the agents' profiles and what connections declare). A run of a scenario records which of them it went through. A workflow with approved scenarios is checked only when each obligation that holds is gone through by an approved scenario that passed on exactly that version and says how the case ends (ends or outcome), or is marked as one only a live run can show, by a person who may make changes live despite scenarios, with a reason. Until then a change of it, publishing it and switching it from a test run to live are held back, and that person may let one through anyway, saying why. A workflow with no approved scenarios is not held, and is told how many obligations nothing checks.",
+  "id": {
+    "form": "<workflow>/<element>/<kind>[:<detail>]",
+    "workflow": "The key of the workflow the element is drawn in (its process): an obligation of a workflow another runs keeps that workflow's key, and the workflow that runs it is obliged to it too.",
+    "element": "The id of the element in the drawing; start for what concerns the workflow's opening. An obligation whose element is gone is gone, with its mark.",
+    "pattern": "^[^/\\s]+/[^/\\s]+/[A-Za-z]+(:\\S+)?$"
+  },
+  "kinds": [
+    {
+      "kind": "end",
+      "of": "an end event of the workflow",
+      "holds": true,
+      "said": "the case ending at that end",
+      "goneThroughWhen": "the run takes a way into it"
+    },
+    {
+      "kind": "way",
+      "detail": "the id of the way",
+      "of": "a choice (exclusive or inclusive gateway) with two ways out or more: one per way out",
+      "holds": true,
+      "said": "the choice going that way",
+      "goneThroughWhen": "the run takes that way"
+    },
+    {
+      "kind": "caught",
+      "detail": "the error code the boundary catches, any for one that catches every error",
+      "of": "an error boundary on a step: a refusal, an approval turned down, a calculation that could not be done, a person taking a case over, an unusual situation",
+      "holds": true,
+      "said": "the step ending in that error, which the workflow catches",
+      "goneThroughWhen": "the run takes the way out of the boundary"
+    },
+    {
+      "kind": "late",
+      "of": "a timer boundary on a step",
+      "holds": true,
+      "said": "what the step waits for not coming in time",
+      "goneThroughWhen": "the run takes the way out of the boundary"
+    },
+    {
+      "kind": "refused",
+      "of": "a callConnector step some of whose refusals (NOT_FOUND, REJECTED, and NOT_VERIFIED for an action) nothing catches",
+      "holds": true,
+      "said": "the system refusing at that step, which nothing catches, so the case stops",
+      "goneThroughWhen": "the system refuses so at that step"
+    },
+    {
+      "kind": "unavailable",
+      "of": "every callConnector step",
+      "holds": true,
+      "said": "the system not answering at that step: it is tried again, then the case stops",
+      "goneThroughWhen": "the system answers UNAVAILABLE at that step"
+    },
+    {
+      "kind": "approval",
+      "detail": "approved, declined or unanswered",
+      "of": "a callConnector step whose action the approval rules may hold for a person",
+      "holds": true,
+      "said": "a person approving it, declining it, or nobody answering",
+      "goneThroughWhen": "the action of that step is approved, declined, or waits for a person"
+    },
+    {
+      "kind": "rules",
+      "detail": "<table>:<the row's id>, or <table>:none",
+      "of": "each row of each table a decide step asks, and each row of the approval rules that may judge the action of a callConnector step; none, when no row of a table fits everything",
+      "holds": "a row of the approval rules, a row of a table whose answer chooses the workflow a step runs, and none; the rows of other tables are shown and do not hold, since the ways after the step hold what they change",
+      "said": "that row deciding, or no row fitting",
+      "goneThroughWhen": "that row decides at that step, or none does"
+    },
+    {
+      "kind": "agent",
+      "detail": "an outcome of the agent's profile, or ESCALATE",
+      "of": "a runAgent step: each outcome its profile may give, and giving up",
+      "holds": true,
+      "said": "the agent answering so, or giving up",
+      "goneThroughWhen": "the agent decides so at that step"
+    },
+    {
+      "kind": "goal",
+      "of": "a handleCase step",
+      "holds": true,
+      "said": "the agent reaching the goal",
+      "goneThroughWhen": "the run goes on from the step by its way out",
+      "onlyLive": "when the step is put together of blocks: a scenario cannot give such a step its moves"
+    },
+    {
+      "kind": "limit",
+      "detail": "time, moves or spend",
+      "of": "a handleCase step with within, maxMoves or spendLimit: one per limit set",
+      "holds": true,
+      "said": "the agent running out of time, moves or money, so the case goes to a person",
+      "goneThroughWhen": "the step hands the case over because that limit was reached",
+      "onlyLive": "when the step is put together of blocks"
+    },
+    {
+      "kind": "comes",
+      "of": "a waitForEvent step, a step that waits for a message, or a step a person does",
+      "holds": true,
+      "said": "what the step waits for coming",
+      "goneThroughWhen": "the run goes on from the step by its way out"
+    },
+    {
+      "kind": "never",
+      "of": "a waitForEvent step, a step that waits for a message, or a step a person does, with no timer boundary",
+      "holds": true,
+      "said": "what the step waits for never coming, with nothing to limit the wait",
+      "goneThroughWhen": "the run ends waiting at that step"
+    },
+    {
+      "kind": "opens",
+      "of": "the workflow's opening (element start), when it has a condition for starting",
+      "holds": true,
+      "said": "an event opening a case",
+      "goneThroughWhen": "the event of the run opens a case"
+    },
+    {
+      "kind": "notOpened",
+      "of": "the workflow's opening (element start), when it has a condition for starting",
+      "holds": true,
+      "said": "an event of a type it starts on opening no case, since the condition does not hold",
+      "goneThroughWhen": "the run ends with no case opened"
+    }
+  ],
+  "calledWorkflows": "A step that runs another workflow (callActivity) brings in that workflow's obligations, and those of the workflows it runs. A step that names the workflow by a value of the case brings in each workflow a table of rules of the workflow may answer with; when none can be told, the obligations of the workflows it may run are not counted, and that is said.",
+  "covered": "By an approved scenario that passed in the last run on exactly what is judged and says how the case ends (expect.ends or expect.outcome). A scenario may also name in expect.covers the obligations it is meant to go through: its run does not pass when it misses one.",
+  "liveOnly": "A person who may make changes live despite scenarios marks an obligation as one only a live run can show, saying why: POST /api/case-types/{key}/obligations/live-only. The history keeps it. A mark is counted apart and never as gone through; an obligation that is gone loses its mark."
+}

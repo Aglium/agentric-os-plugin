@@ -161,6 +161,8 @@ class ConnectionPrograms(unittest.TestCase):
         def call(method, path, body=None, query=None):
             if path.endswith("/apply"):
                 return {"id": "c1", "kind": "connection", "target": "ops", "status": "APPLIED"}
+            if path.endswith("/obligations"):
+                return {"changeId": "c1", "workflows": []}
             self.assertEqual(path, "/api/connectors/ops/program")
             return program
         with mock.patch.object(server, "call", side_effect=call):
@@ -237,6 +239,8 @@ class Scenarios(unittest.TestCase):
         posted, gotten, self.queries = [], [], []
 
         def call(method, path, body=None, query=None):
+            if path.endswith("/obligations"):
+                return {"workflows": []}
             if path == "/api/scenario-rights":
                 if rights is None:
                     raise server.Refused("not there", 404, {})
@@ -341,6 +345,11 @@ class Scenarios(unittest.TestCase):
         said = server.scenario_result(result)
         self.assertEqual(list(said)[-1], "steps")
         self.assertEqual(said["reads"], result["reads"])
+
+    def test_what_a_scenario_went_through_comes_with_it(self):
+        said = server.scenario_result({"name": "x", "passed": True, "differences": [], "steps": [],
+                                       "covers": ["orderThanks/done/end"], "facts": [{"kind": "outcome"}]})
+        self.assertEqual(list(said)[:5], ["name", "passed", "differences", "covers", "steps"])
 
     def test_an_event_that_opened_no_case_says_why(self):
         said = server.scenario_result({"name": "x", "passed": True, "ends": "not opened",
@@ -514,6 +523,134 @@ class Scenarios(unittest.TestCase):
         self.assertEqual(said["tellTheUser"], warned)
 
 
+OBLIGATIONS = {
+    "workflow": "orderThanks", "workflowName": "Thank a customer", "version": "v4",
+    "said": "2 of the 4 situations it is obliged to have checked are not checked, such as: the order is gone",
+    "counts": {"total": 6, "holding": 4, "checked": 1, "liveOnly": 1, "open": 2, "shown": 2, "verified": False,
+               "said": "2 of the 4 situations it is obliged to have checked are not checked"},
+    "obligations": [
+        {"id": "orderThanks/read/refused", "step": "read", "stepName": "Read the order", "kind": "refused",
+         "said": "the order is gone", "holds": True, "state": "not checked"},
+        {"id": "orderThanks/approve/approval:declined", "step": "approve", "kind": "approval",
+         "said": "the thanks are declined", "holds": True, "state": "not checked"},
+        {"id": "orderThanks/done/end", "step": "done", "kind": "end", "said": "it ends", "holds": True, "state": "checked"},
+        {"id": "orderThanks/read/unavailable", "step": "read", "kind": "unavailable", "said": "the shop is down",
+         "holds": True, "state": "only live", "liveOnly": {"why": "only the real shop goes down", "by": "Ann Lee"}},
+        {"id": "orderThanks/big/rules:row1", "kind": "rules", "said": "row 1", "holds": False, "state": "shown"},
+        {"id": "orderThanks/big/rules:row2", "kind": "rules", "said": "row 2", "holds": False, "state": "shown"}],
+    "findings": [], "marksGone": [], "mayMark": False}
+
+
+class Obligations(unittest.TestCase):
+    """What a workflow is obliged to have checked leads with what is not checked; nothing is presented as ready, or
+    applied, while a situation that holds a change back is not checked, unless the user still wants it after seeing them."""
+
+    def installation(self, obligations=OBLIGATIONS, applied=None, rights=None, refused=None):
+        self.posted = []
+
+        def call(method, path, body=None, query=None):
+            if path == "/api/scenario-rights":
+                if rights is None:
+                    raise server.Refused("not there", 404, {})
+                return rights
+            if path.endswith("/obligations"):
+                if refused:
+                    raise refused
+                if path.startswith("/api/changes/"):
+                    return {"changeId": "c1", "workflows": [obligations] if obligations else [], "mayMark": False}
+                return obligations
+            if method == "POST":
+                self.posted.append((path, body))
+                return applied or {"id": "c1", "kind": "workflow", "target": "orderThanks", "status": "DRAFT"}
+            if path.endswith("/scenarios"):
+                return {"workflows": [{"workflow": "orderThanks", "coverage": dict(OBLIGATIONS["counts"], openSaid=["the order is gone"])}],
+                        "coverage": dict(OBLIGATIONS["counts"], openSaid=["the order is gone"])}
+            raise server.Refused("not there", 404, {})
+        return mock.patch.object(server, "call", side_effect=call)
+
+    def test_what_is_not_checked_comes_first_and_what_is_only_shown_is_summed_up(self):
+        rights = {"applyDespite": {"people": ["Ann Lee"], "said": "Ann Lee"}}
+        with self.installation(rights=rights):
+            said = server.get_obligations({"workflow": "orderThanks"})
+        self.assertEqual(list(said)[:4], ["notReady", "workflow", "said", "notChecked"])
+        self.assertIn("2 of the 4 situations the workflow “Thank a customer” is obliged to have checked are not checked", said["notReady"])
+        self.assertIn("Ann Lee, in the Control Center, saying why", said["notReady"])
+        self.assertIn("never by an access token", said["notReady"])
+        self.assertEqual(said["said"], OBLIGATIONS["said"], "in the installation's own words")
+        self.assertEqual([o["id"] for o in said["notChecked"]], ["orderThanks/read/refused", "orderThanks/approve/approval:declined"])
+        self.assertEqual(said["notChecked"][0]["step"], "Read the order")
+        self.assertEqual(said["onlyLive"][0]["why"], "only the real shop goes down")
+        self.assertEqual(said["shownOnly"], "2 more are only shown and never hold a change back: rules 2")
+        self.assertNotIn("obligations", said)
+        with self.installation():
+            said = server.get_obligations({"changeId": "c1"})
+        self.assertIn("Not ready to go live", said["said"])
+        self.assertEqual(said["workflows"][0]["workflow"], "Thank a customer")
+        done = dict(OBLIGATIONS, counts=dict(OBLIGATIONS["counts"], open=0),
+                    obligations=[o for o in OBLIGATIONS["obligations"] if o["state"] != "not checked"])
+        with self.installation(obligations=done):
+            self.assertNotIn("notReady", server.get_obligations({"workflow": "orderThanks"}))
+        with self.assertRaises(server.Refused):
+            server.get_obligations({})
+
+    def test_a_draft_is_not_applied_while_situations_are_not_checked_unless_the_user_still_wants_it(self):
+        applied = {"id": "c1", "kind": "workflow", "target": "orderThanks", "status": "APPLIED"}
+        with self.installation(applied=applied):
+            said = server.apply_change({"id": "c1"})
+        self.assertEqual(self.posted, [], "nothing is applied")
+        self.assertTrue(said["applied"].startswith("not applied: Not ready to go live: 2 of the 4 situations"))
+        self.assertIn("uncheckedAgreed", said["applied"])
+        self.assertEqual(len(said["obligations"][0]["notChecked"]), 2)
+        with self.installation(applied=applied):
+            said = server.apply_change({"id": "c1", "uncheckedAgreed": True})
+        self.assertEqual([p for p, _ in self.posted], ["/api/changes/c1/apply"])
+        self.assertIn("2 of the 4 situations", said["notChecked"])
+        with self.installation(applied=applied, obligations=None):
+            said = server.apply_change({"id": "c1"})
+        self.assertEqual(said["status"], "APPLIED", "a draft that changes no workflow goes on as before")
+        with self.installation(applied=applied, refused=server.Refused("not there", 404, {})):
+            said = server.apply_change({"id": "c1"})
+        self.assertEqual(said["status"], "APPLIED")
+        self.assertIn("could not be read", said["obligations"])
+
+    def test_a_proposed_workflow_is_not_presented_as_ready(self):
+        with self.installation():
+            draft = server.propose_change({"kind": "workflow", "target": "orderThanks", "payload": {}, "note": "x"})
+        self.assertEqual(list(draft)[0], "notReady")
+        self.assertIn("Offer the user to write scenarios", draft["notReady"])
+        self.assertEqual(draft["obligations"][0]["notChecked"][0]["id"], "orderThanks/read/refused")
+        with self.installation(applied={"id": "c2", "kind": "text", "target": "t", "status": "DRAFT"}, obligations=None):
+            draft = server.propose_change({"kind": "text", "target": "t", "payload": {}, "note": "x"})
+        self.assertNotIn("notReady", draft)
+        self.assertNotIn("obligations", draft)
+
+    def test_coverage_comes_with_the_scenarios_and_after_a_run(self):
+        with self.installation():
+            said = server.get_scenarios({"workflow": "orderThanks"})
+        self.assertEqual(said["coverage"]["said"], OBLIGATIONS["counts"]["said"])
+        self.assertEqual(said["coverage"]["notChecked"], ["the order is gone"])
+        with self.installation():
+            said = server.get_scenarios({"changeId": "c1"})
+        self.assertEqual(said["coverage"][0]["workflow"], "orderThanks")
+        with self.installation():
+            self.assertEqual(server.coverage_after({"workflow": "orderThanks"})["notChecked"], ["the order is gone"])
+            self.assertEqual(server.coverage_after({"changeId": "c1"})[0]["notChecked"], ["the order is gone"])
+
+    def test_a_solution_built_here_is_told_its_obligations_come_once_proposed(self):
+        with mock.patch.object(server, "call", side_effect=server.Refused("not there", 404, {})), \
+                mock.patch.object(server, "schema_said", side_effect=lambda x: x), \
+                mock.patch.object(server.build_solution, "check", return_value=server.build_workflow.Report()):
+            said = server.check_solution({"folder": "/nowhere", "solution": {"caseTypes": [{"key": "orderThanks"}]}})
+        self.assertIn("once the solution is proposed", said["obligations"])
+
+    def test_the_situations_a_scenario_is_meant_to_check_are_checked_against_the_workflows(self):
+        with self.installation():
+            known = server.scenarios_known({"workflow": "orderThanks"})
+        self.assertIn("orderThanks/read/refused", known["obligations"])
+        with self.installation(refused=server.Refused("no such workflow", 404, {})):
+            self.assertNotIn("obligations", server.scenarios_known({"workflow": "newOne"}))
+
+
 class CasesOfASubject(unittest.TestCase):
     """The cases of one subject are asked for by its type and id, as they are."""
 
@@ -596,6 +733,8 @@ class SolutionProposed(unittest.TestCase):
                     if body["target"] in ("hello", "here"):
                         raise server.Refused("already exactly as this draft says", 409, {"unchanged": True})
                     return {"id": "d-" + body["target"]}
+                if path == "/api/changes/d-new/obligations":
+                    return {"workflows": [dict(OBLIGATIONS, workflow="new", workflowName="New")]}
                 return []
 
             check = mock.patch.object(server.build_solution, "check", return_value=mock.Mock(problems=[]))
@@ -603,6 +742,10 @@ class SolutionProposed(unittest.TestCase):
                 said = server.propose_solution({"folder": folder, "solution": solution, "note": "why"})
             self.assertEqual(["the text hello", "the workflow here"], said["unchanged"])
             self.assertEqual(["the text bye", "the workflow new, in Test run"], said["applyInThisOrder"])
+            self.assertEqual(list(said)[0], "notReady", "a solution whose workflows are not checked is not presented as ready")
+            self.assertIn("2 of the 4 situations the workflow “New” is obliged to have checked are not checked", said["notReady"])
+            self.assertEqual(said["obligations"][0]["workflow"], "New")
+            self.assertNotIn("workflow", said["drafts"][0])
             workflows = {b["target"]: b["payload"] for b in posted if b["kind"] == "workflow"}
             self.assertNotIn("shadow", workflows["here"])
             self.assertTrue(workflows["new"]["shadow"])

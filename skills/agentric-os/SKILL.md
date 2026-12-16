@@ -22,7 +22,7 @@ is made of the same few general parts, and you change them through the `agentric
 | Files of a case | Reports, scans and books of figures given to a case, read page by page; found in and quoted by page as its agents do, with what reading and finding cost | `list_case_files`, `search_case_files`, `read_case_file_page`, `give_case_file`, `read_case_file_again`, `remove_case_file` |
 | New workflows | Made from a description | `draft_workflow_from_description`, `get_workflow_launch`, `try_workflow_draft`, `set_workflow_draft_senders` |
 | Examples and exams | Cases with a known right answer, and changes tried on them before they are applied | `list_examples`, `case_examples`, `add_example`, `mark_reference_example`, `remove_example`, `run_exam`, `get_exam`, `stop_exam` |
-| Scenarios | What a workflow has to do, as situations it is tried on (what starts the case, what the systems, agents and people answer, what the case must and must never come to); a draft of it is applied only once they pass on exactly that version | `get_scenarios`, `check_scenarios`, `write_scenarios`, `propose_scenarios`, `run_scenarios`, `get_scenario_run`, `stop_scenario_run`, `approve_scenarios` (a person's, only on their word) |
+| Scenarios | What a workflow has to do, as situations it is tried on (what starts the case, what the systems, agents and people answer, what the case must and must never come to); a draft of it is applied only once they pass on exactly that version | `get_obligations`, `get_scenarios`, `check_scenarios`, `write_scenarios`, `propose_scenarios`, `run_scenarios`, `get_scenario_run`, `stop_scenario_run`, `approve_scenarios` (a person's, only on their word) |
 | Problems | What is wrong with the installation or works badly in it, what it costs, and what was drafted about it | `list_problems`, `get_problem` |
 | Unusual situations and Test run | Situations agents keep meeting, and how a workflow in Test run compares with people | `list_repeating_situations`, `close_situation`, `test_run`, `compare_case` |
 | Why a value is what it is | Each value of a case followed back to its sources: the answer a system gave then, the row of rules, the agent and the words it quoted, the person who changed it and why | `explain_value`, `list_weak_values`, `get_kept_answer`, `get_case_decisions` |
@@ -133,6 +133,11 @@ that matter, before it goes live. So every new workflow and every change of one 
    customer is not in the CRM → nobody is written to, a person looks"; "A flight is wrong → it is corrected, only once
    a person approves". Cover the usual case, each refusal of a system, each choice and each limit. Show the table and
    build nothing until the user has confirmed it.
+   Then read what the workflow is obliged to have checked (`get_obligations`: with `workflow` for what is live, with
+   the draft's `changeId` once it is proposed). The installation works it out from what is published: every end, way,
+   refusal, approval, row of its rules and agent's outcome that holds a change back. Aim the scenarios at those whose
+   state is “not checked”: a workflow is not ready to go live while one is, because only a live run would show what
+   it does there. Rows only shown never hold anything back. Bring the user situations the table missed.
 3. **Turn the table into scenarios.** One scenario or more per row: the event that opens the case, what each system
    answers (`answer`, or `refused` with how it refuses), how each agent behaves (`decides` as written, or `real: true`
    at its cost, with `mostCost`), what people say, and under `expect` what the row says: how it ends, the actions done
@@ -153,7 +158,7 @@ that matter, before it goes live. So every new workflow and every change of one 
      "No person is bothered": `neverAsked` (operations, or `any`). "It looks the customer up once, not every time":
      `readsDone` with `times` (`0`: never).
    - A row about which events the workflow takes ("a refund does not start it", "a message from a supplier is not
-     its business"): `expect.opens: false`. Nothing runs then, so beside it only `neverDone` and `mostCost` may be
+     its business"): `expect.opens: false`. Nothing runs then, so beside it only `neverDone`, `mostCost` and `covers` may be
      said; a row about what the case then does is a scenario of its own. `opens: true` makes sure the event does
      start it; left out, the scenario runs whether or not the event would open a case live.
    - A row where the person who approves changes the action ("the manager lowers the refund to 450 and approves"):
@@ -177,6 +182,15 @@ that matter, before it goes live. So every new workflow and every change of one 
    - A row that depends on a detail of the installation (a rate, a limit, an address): `world.settings`, by key, as
      the workflow reads it. It holds for that scenario's run only and changes nothing of the installation; a detail
      not named is as the installation has it. The check warns about a key the workflow does not read.
+   - What a scenario is meant to check: the ids of those situations under `expect.covers`. A run that does not go
+     through one fails the scenario, so a scenario that misses its aim cannot pass by accident. Only one that also
+     says how the case ends (`ends`, `outcome`) or whether it opens (`opens`) counts as checking them. One ordinary
+     scenario covers many situations; then one per refusal, decline, unanswered approval and agent's outcome. Give
+     `check_scenarios` the `workflow` (or `changeId`) so it warns about an id the workflow does not have.
+   - A situation no scenario can reach (the real system going down in a way no answer shows, a step put together of
+     blocks): say so to the user. Marking it as one only a live run can show is a person's decision, never yours: an
+     access token is refused. Somebody with the right “Applies changes despite scenarios” marks it in the Control
+     Center, saying why; name who (`get_obligations` says it).
    `check_scenarios` until `ready`, then `propose_scenarios` (or `write_scenarios` into a solution).
    Scenarios you write are suggestions: only scenarios a person approved hold a change back. The user, or whoever
    holds the role “Approves scenarios”, reads each one and approves it in the Control Center (or `approve_scenarios`,
@@ -200,12 +214,18 @@ that matter, before it goes live. So every new workflow and every change of one 
    nothing). A scenario that could not be run (the spending limit reached) fails. One whose event opened no case
    ends as not opened, with why in `said`. Read each failing one (`said`, `differences`, its `steps`: the steps and
    each way taken between them, from → to with the way's name), fix the workflow, not the scenario, and run again.
-   Say what the run cost (`spent`).
+   Say what the run cost (`spent`). Each result says which situations its case went through (`covers`), and the run
+   says how many the approved scenarios still leave not checked (`coverage`, with the first of them in words): write
+   scenarios for those too, or tell the user why not.
 6. **Show the evidence.** Give the user the run itself: which scenarios passed, which did not and how they differ,
    which of them a person approved (`approved` of each result; only those hold anything), what the run cost, and its
    id (`get_scenario_run`). Never say "I checked it" or "it works" without a run that shows it.
    Say also what the scenarios do not cover, such as the real systems' answers: a case in Test run shows that.
-7. **Apply**, on the user's explicit word, once the run on that draft passed (`apply_change`). Switching a workflow
+7. **Apply**, on the user's explicit word, once the run on that draft passed and nothing it is obliged to have
+   checked is left not checked (`apply_change`). `propose_workflow`, `propose_solution` and `propose_change` say how
+   many situations are still not checked (`notReady`), and `apply_change` applies nothing while some are: show the
+   user the list and offer to write scenarios for them; only if they still want it live, having seen them, pass
+   `uncheckedAgreed: true`. With approved scenarios that passed, the installation holds such a change back itself. Switching a workflow
    from Test run to Live is a change like any other and is held back the same way: the refusal names who may apply it
    anyway, with a reason (`despite`). A workflow with no
    approved scenarios goes live with a warning that nothing checked the change (`tellTheUser` in the answer): tell
@@ -315,7 +335,7 @@ installation is reached (then the installation checks again when a draft is prop
   `moves` for one that handles the case, `checks` for its checker, or `real: true`), or the scenario fails there; with
   the plan given, the check refuses a way of playing that does not fit how the workflow asks the agent; files are
   given by name with what reading them gives (`situation.files`, `world.files`), details of the installation for the
-  run only under `world.settings`; `expect.opens: false` goes only with `neverDone` and `mostCost`; a person may
+  run only under `world.settings`; `expect.opens: false` goes only with `neverDone`, `mostCost` and `covers`; a person may
   approve with values changed (`{approve: {changes, reason}}`) or take the case over (`takesOver`); `mostCost` is in
   dollars. A tenant's own
   version of a workflow carries no scenarios: they are kept for the workflow every tenant shares.
@@ -327,7 +347,7 @@ installation is reached (then the installation checks again when a draft is prop
   then `write_rules` into the solution's folder or `propose_rules`. A workflow's policy is such a table (`policy:
   true`) answering `verdict` (AUTO, NEEDS_APPROVAL or DENY) with a row for every command the workflow can send.
 - **A solution**: its folder holds solution.yaml, workflows/, rules/ (DMN), texts/, calculations/, scenarios/. Write the workflows with
-  `write_workflow`, their scenarios with `write_scenarios`, its rules with `write_rules`, then `check_solution` and `write_solution`, and `propose_solution` to send
+  `write_workflow`, their scenarios with `write_scenarios`, its rules with `write_rules`, then `check_solution` and `write_solution` (what each workflow is obliged to have checked is worked out only once the solution is proposed: then `get_obligations` with each workflow's draft), and `propose_solution` to send
   it all as drafts, in the order they are to be applied. New workflows start in Test run (`shadow: true`); one the
   installation has keeps Test run or Live as it is. What the installation has exactly so already gets no draft and is
   listed under `unchanged`: tell the person only what really changes. A workflow's scenarios in JSON are proposed right after

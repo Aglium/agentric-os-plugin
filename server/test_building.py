@@ -843,7 +843,7 @@ class Scenarios(unittest.TestCase):
         given["scenarios"][1]["expect"] = {"opens": False, "ends": "person", "inOrder": True}
         said = self.problems(given)
         self.assertIn("expects the event to open no case (opens: false), so nothing runs, yet says what the case does "
-                      "(ends, inOrder): beside opens: false only neverDone and mostCost may be said", said)
+                      "(ends, inOrder): beside opens: false only neverDone, mostCost and covers may be said", said)
         self.assertEqual(1, len(build_scenarios.check(SCHEMA, given).problems), "said once, in plain words")
 
     def test_a_person_may_change_values_while_approving_and_take_the_case_over(self):
@@ -873,6 +873,25 @@ class Scenarios(unittest.TestCase):
         nobody = {"steps": [{"id": "c", "block": "callConnector", "fields": {"connector": "orders", "operation": "order.get"}}]}
         self.assertIn("the workflow asks no agent: there is nothing to take over from", self.warnings(given, plan=nobody))
         self.assertNotIn("take the case over", self.warnings(given, plan=cancels))
+
+    def test_what_a_scenario_is_meant_to_check_is_one_of_the_workflows_situations(self):
+        given = copy.deepcopy(SCENARIOS)
+        given["scenarios"][1]["expect"]["covers"] = ["orderThanks/read/refused"]
+        self.assertEqual("", self.problems(given))
+        self.assertEqual("", self.warnings(given, {"obligations": {"orderThanks/read/refused"}}))
+        self.assertIn("“orderThanks/read/refused”, which is not among the situations the workflow is obliged to have "
+                      "checked: the run fails it", self.warnings(given, {"obligations": {"orderThanks/done/end"}}))
+        wrong = copy.deepcopy(given)
+        wrong["scenarios"][1]["expect"]["covers"] = ["the order is gone"]
+        said = self.problems(wrong)
+        self.assertIn("“the order is gone” is not the id of a situation the workflow is obliged to have checked", said)
+        wrong["scenarios"][1]["expect"] = {"covers": ["orderThanks/read/refused"]}
+        self.assertIn("(covers alone checks nothing of what the case does)", self.problems(wrong))
+        alone = copy.deepcopy(given)
+        alone["scenarios"][1]["expect"] = {"covers": ["orderThanks/read/refused"], "neverDone": ["orders.order.cancel"]}
+        self.assertIn("only a scenario that says one of them counts as checking a situation", self.warnings(alone))
+        alone["scenarios"][1]["expect"] = {"opens": False, "covers": ["orderThanks/start/notOpened"]}
+        self.assertEqual("", self.problems(alone) + self.warnings(alone), "covers goes with opens: false")
 
     def test_details_the_workflow_does_not_read_are_warned_about(self):
         given = copy.deepcopy(SCENARIOS)
