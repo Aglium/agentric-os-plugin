@@ -25,7 +25,7 @@ def scenarios_of(given):
     return given
 
 
-EXPECTED = ("ends", "outcome", "actionsDone", "neverDone", "approvalsAsked", "neverAsked", "readsDone", "values")
+EXPECTED = ("opens", "ends", "outcome", "actionsDone", "neverDone", "approvalsAsked", "neverAsked", "readsDone", "values")
 
 
 # how a scenario may play an agent, by how the workflow asks it
@@ -106,6 +106,29 @@ def reads_setting(read, key):
     return key in read or any(k.startswith(key + ".") or key.startswith(k + ".") for k in read)
 
 
+def arguments_taken(plan, ref):
+    """The arguments the action ref (connection.operation) is given by the steps of a plan that take it, by their first
+    name, or None when that cannot be told: no step takes it, one gives it all its arguments at once, an agent handles
+    the case (and may take any action with any arguments), or the plan runs other workflows."""
+    if not plan or runs_others(plan) or "." not in ref:
+        return None
+    connection, operation = ref.split(".", 1)
+    taken, found = set(), False
+    for step in plan.get("steps") or []:
+        if not isinstance(step, dict):
+            continue
+        fields = step.get("fields") or {}
+        if step.get("block") == "handleCase":
+            return None
+        if step.get("block") == "callConnector" and fields.get("connector") == connection \
+                and fields.get("operation") == operation:
+            if fields.get("arguments"):
+                return None
+            found = True
+            taken |= {name[4:].split(".", 1)[0] for name in fields if name.startswith("arg.")}
+    return taken if found else None
+
+
 def check(schema, given, known=None, plan=None):
     """What is wrong with a workflow's scenarios and what is worth knowing, as a report. known: what the installation
     or the solution offers ({"connections": {name: {operation: kind}}, "agents": set}, each left out when unknown);
@@ -121,10 +144,20 @@ def check(schema, given, known=None, plan=None):
     nothing = set()
     for i, scenario in enumerate(scenarios.get("scenarios") if isinstance(scenarios.get("scenarios"), list) else []):
         expect = scenario.get("expect") if isinstance(scenario, dict) else None
+        if isinstance(expect, dict) and expect.get("opens") is False:
+            beside = [k for k in expect if k not in ("opens", "neverDone", "mostCost")]
+            if beside:
+                name = str(scenario.get("name") or "").strip()
+                report.problem("scenarios[%s].expect" % (name or i), "%s expects the event to open no case (opens: "
+                               "false), so nothing runs, yet says what the case does (%s): beside opens: false only "
+                               "neverDone and mostCost may be said. Drop them, or write the case that opens as a "
+                               "scenario of its own" % ("The scenario “%s”" % name if name else "Scenario %d" % (i + 1),
+                                                        ", ".join(beside)))
+                nothing.add("scenarios[%d].expect" % i)
         if isinstance(expect, dict) and not any(expect.get(k) not in (None, [], {}, "") for k in EXPECTED):
             name = str(scenario.get("name") or "").strip()
             report.problem("scenarios[%s]" % (name or i), "%s says nothing the case has to come to%s: say at least one "
-                           "of ends, outcome, actionsDone, neverDone, approvalsAsked, neverAsked, readsDone or values"
+                           "of opens, ends, outcome, actionsDone, neverDone, approvalsAsked, neverAsked, readsDone or values"
                            % ("The scenario “%s”" % name if name else "Scenario %d" % (i + 1),
                               " (mostCost alone checks nothing of what the case does)" if expect.get("mostCost") is not None else ""))
             nothing.add("scenarios[%d].expect" % i)
@@ -141,6 +174,11 @@ def check(schema, given, known=None, plan=None):
             what = "says both what it answers and that it refuses: say one of them"
         elif where.endswith(".expect") and what.startswith("is written in a way it cannot be"):
             what = "says the actions are taken in order (inOrder) but lists none: inOrder goes only with actionsDone"
+        elif ".world.people.approvals." in where and what.endswith("it can be one of: approve, decline"):
+            what = ("has to be approve, decline, or {approve: {changes: {name: value}, reason}} for a person who changes "
+                    "some of the action's values while approving")
+        elif what == "has to be “True”":
+            what = "is only ever true: leave it out otherwise"
         report.problem(where or "scenarios", what)
     if report.problems:
         return report
@@ -180,6 +218,10 @@ def check(schema, given, known=None, plan=None):
 
         expect = scenario.get("expect") or {}
         world = scenario.get("world") or {}
+        people = world.get("people") or {}
+        # a person who takes the case over when asked ends the agent's moves there
+        taken_over = people.get("takesOver") or any(isinstance(a, dict) and a.get("takesOver")
+                                                    for a in people.get("answers") or [])
         answers = []
         for j, entry in enumerate(world.get("connections") or []):
             where = "%s.world.connections[%d]" % (at, j)
@@ -226,7 +268,8 @@ def check(schema, given, known=None, plan=None):
                 if move.get("action"):
                     operation(move["action"]["operation"], where, called, action=True)
             moves = play.get("moves") or []
-            if moves and not any(k in moves[-1] for k in ("done", "handOver", "wait")):
+            if moves and not any(k in moves[-1] for k in ("done", "handOver", "wait")) \
+                    and not ("ask" in moves[-1] and taken_over):
                 report.warn(where, "%s gives the agent “%s” %d move%s, the last neither done, handOver nor wait: asked "
                                    "for one more, the scenario fails there" % (called, key, len(moves), "" if len(moves) == 1 else "s"))
         for key in sorted(set(asked or {}) - set(world.get("agents") or {})):
@@ -255,13 +298,24 @@ def check(schema, given, known=None, plan=None):
             elif missing and read_details is None:
                 report.warn(where, "%s gives the detail “%s”, which the installation does not have: check its key "
                                    "(get_settings)" % (called, key))
-        for ref in ((world.get("people") or {}).get("approvals") or {}):
+        for ref, said in (people.get("approvals") or {}).items():
             where = "%s.world.people.approvals" % at
             if "." not in ref:
                 report.problem(where, "%s names “%s” for a person to approve: name the action as connection.operation"
                                % (called, ref))
-            else:
-                operation(ref, where, called, action=True)
+                continue
+            operation(ref, where, called, action=True)
+            changes = said.get("approve", {}).get("changes") if isinstance(said, dict) else None
+            taken = arguments_taken(plan, ref) if changes else None
+            if taken is not None:
+                for value in sorted(changes):
+                    if value.split(".", 1)[0] not in taken:
+                        report.warn(where, "%s has the person change “%s” of “%s” while approving, but the workflow "
+                                           "gives that action no such value (%s): the scenario fails there"
+                                    % (called, value, ref, ", ".join(sorted(taken)) or "it takes none"))
+        if taken_over and all_known and not asked:
+            report.warn("%s.world.people" % at, "%s has a person take the case over, but the workflow asks no agent: "
+                                                "there is nothing to take over from" % called)
 
         if expect.get("inOrder") and len(expect.get("actionsDone") or []) < 2:
             report.warn("%s.expect" % at, "%s says the actions are in order, but lists fewer than two" % called)

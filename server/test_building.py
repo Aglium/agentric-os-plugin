@@ -802,6 +802,9 @@ class Scenarios(unittest.TestCase):
         named = self.named()
         named["scenarios"][0]["world"]["agents"]["case-handler"]["moves"] = [{"write": "We look into it"}]
         self.assertIn("asked for one more, the scenario fails there", self.warnings(named, plan=self.PLAN))
+        named["scenarios"][0]["world"]["agents"]["case-handler"]["moves"] = [{"ask": "Which year?"}]
+        named["scenarios"][0]["world"]["people"] = {"answers": [{"takesOver": True}]}
+        self.assertNotIn("asked for one more", self.warnings(named, plan=self.PLAN), "the person takes the case over")
 
     def test_files_are_read_one_way_each(self):
         files = copy.deepcopy(SCENARIOS)
@@ -828,6 +831,48 @@ class Scenarios(unittest.TestCase):
         wrong = copy.deepcopy(files)
         wrong["scenarios"][0]["situation"]["files"].append({"name": "report.pdf"})
         self.assertIn("names the file “report.pdf” twice in situation.files", self.warnings(wrong))
+
+    def test_an_event_that_opens_no_case_expects_nothing_of_one(self):
+        given = copy.deepcopy(SCENARIOS)
+        given["scenarios"][1]["expect"] = {"opens": False}
+        self.assertEqual("", self.problems(given), "opens alone is something expected")
+        given["scenarios"][1]["expect"] = {"opens": False, "neverDone": ["orders.order.cancel"], "mostCost": 0}
+        self.assertEqual("", self.problems(given))
+        given["scenarios"][1]["expect"] = {"opens": True, "ends": "person"}
+        self.assertEqual("", self.problems(given))
+        given["scenarios"][1]["expect"] = {"opens": False, "ends": "person", "inOrder": True}
+        said = self.problems(given)
+        self.assertIn("expects the event to open no case (opens: false), so nothing runs, yet says what the case does "
+                      "(ends, inOrder): beside opens: false only neverDone and mostCost may be said", said)
+        self.assertEqual(1, len(build_scenarios.check(SCHEMA, given).problems), "said once, in plain words")
+
+    def test_a_person_may_change_values_while_approving_and_take_the_case_over(self):
+        given = copy.deepcopy(SCENARIOS)
+        given["scenarios"][0]["world"]["people"] = {
+            "approvals": {"orders.order.cancel": {"approve": {"changes": {"reason": "late", "refund.amount": 450},
+                                                              "reason": "Half is fair"}},
+                          "orders.order.get": "approve"},
+            "answers": ["Yes", {"takesOver": True}], "takesOver": True}
+        self.assertEqual("", self.problems(given, self.KNOWN))
+        wrong = copy.deepcopy(given)
+        wrong["scenarios"][0]["world"]["people"]["approvals"]["orders.order.cancel"] = {"approve": {"reason": "x"}}
+        self.assertIn("or {approve: {changes: {name: value}, reason}}", self.problems(wrong))
+        wrong["scenarios"][0]["world"]["people"] = {"answers": [{"takesOver": False}]}
+        self.assertIn("is only ever true", self.problems(wrong))
+        cancels = {"steps": [{"id": "a", "block": "runAgent", "fields": {"agent": "order-reader"}},
+                             {"id": "c", "block": "callConnector", "fields": {"connector": "orders", "operation": "order.cancel",
+                                                                             "arg.refund.amount": "${amount}"}}]}
+        warned = self.warnings(given, plan=cancels)
+        self.assertIn("change “reason” of “orders.order.cancel” while approving, but the workflow gives that action no "
+                      "such value (refund)", warned)
+        self.assertNotIn("refund.amount", warned)
+        for unknown in ({"steps": [{"id": "c", "block": "callConnector", "fields": {"connector": "orders", "operation": "order.cancel", "arguments": "${cmd}"}}]},
+                        {"steps": [{"id": "a", "block": "handleCase", "fields": {"agent": "order-reader"}}]},
+                        {"steps": [{"id": "a", "block": "runAgent", "fields": {"agent": "order-reader"}}]}):
+            self.assertNotIn("while approving", self.warnings(given, plan=unknown), "what it takes cannot be told")
+        nobody = {"steps": [{"id": "c", "block": "callConnector", "fields": {"connector": "orders", "operation": "order.get"}}]}
+        self.assertIn("the workflow asks no agent: there is nothing to take over from", self.warnings(given, plan=nobody))
+        self.assertNotIn("take the case over", self.warnings(given, plan=cancels))
 
     def test_details_the_workflow_does_not_read_are_warned_about(self):
         given = copy.deepcopy(SCENARIOS)

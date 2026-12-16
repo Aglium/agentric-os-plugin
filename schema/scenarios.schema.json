@@ -131,19 +131,71 @@
                 "approvals": {
                   "type": "object",
                   "additionalProperties": {
-                    "enum": [
-                      "approve",
-                      "decline"
+                    "oneOf": [
+                      {
+                        "enum": [
+                          "approve",
+                          "decline"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "approve"
+                        ],
+                        "properties": {
+                          "approve": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "changes"
+                            ],
+                            "properties": {
+                              "changes": {
+                                "type": "object",
+                                "description": "The values of the action the person changes before approving, by the name of each, such as amount: 450. The action's rules judge it again with them; one the rules never allow fails the scenario"
+                              },
+                              "reason": {
+                                "type": "string",
+                                "description": "Why the person changed them, in one line, kept with each value changed"
+                              }
+                            },
+                            "description": "The person approves with some values of the action changed"
+                          }
+                        }
+                      }
                     ]
                   },
-                  "description": "What the person who decides says to an action that waits for approval, by its operation: approve or decline, every time it is asked. An action not named here is left waiting for the person."
+                  "description": "What the person who decides says to an action that waits for approval, by its operation, every time it is asked: approve, decline, or approve with some of its values changed ({approve: {changes, reason}}). An action not named here is left waiting for the person."
                 },
                 "answers": {
                   "type": "array",
                   "items": {
-                    "type": "string"
+                    "oneOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "takesOver"
+                        ],
+                        "properties": {
+                          "takesOver": {
+                            "const": true,
+                            "description": "Instead of answering, the person takes the case over from the agent: its step ends by the way the workflow draws for that, or the case ends with the person"
+                          }
+                        }
+                      }
+                    ]
                   },
-                  "description": "What people answer the questions agents ask them (an ask move, or a real agent's question), in the order they are asked"
+                  "description": "What people answer the questions agents ask them (an ask move, or a real agent's question), in the order they are asked; {takesOver: true} in place of an answer has the person take the case over from the agent instead"
+                },
+                "takesOver": {
+                  "const": true,
+                  "description": "A person takes the case over from the agent whenever a step where an agent handles the case waits for a person (an unusual situation, or handed to people) and nothing the scenario says answers it: the step ends by the way the workflow draws for a case taken over, or the case ends with the person"
                 }
               },
               "description": "What people say when the case asks them"
@@ -277,9 +329,13 @@
               "type": "number",
               "minimum": 0,
               "description": "Dollars the case may cost at most: what the agents asked for real cost. It is looked at once the case is tried and does not stop it on the way; it does not count as something expected on its own."
+            },
+            "opens": {
+              "type": "boolean",
+              "description": "Whether the event opens a case of the workflow, as it would live: its type is one the workflow starts on, the workflow's condition for starting holds on it (with the scenario's details), and a new message comes by a channel the workflow takes. false: it must open none, and nothing runs; besides it only neverDone and mostCost may be said. true: it must open one, and the case runs as usual"
             }
           },
-          "description": "What the case has to come to; what is not said is not looked at. At least one of ends, outcome, actionsDone, neverDone, approvalsAsked, neverAsked, readsDone and values is said; mostCost alone checks nothing of what the case does. What the workflows the case runs do counts as the case's.",
+          "description": "What the case has to come to; what is not said is not looked at. At least one of opens, ends, outcome, actionsDone, neverDone, approvalsAsked, neverAsked, readsDone and values is said; mostCost alone checks nothing of what the case does. What the workflows the case runs do counts as the case's. With opens: false nothing runs, so only neverDone and mostCost may be said beside it.",
           "anyOf": [
             {
               "required": [
@@ -320,17 +376,78 @@
               "required": [
                 "readsDone"
               ]
+            },
+            {
+              "required": [
+                "opens"
+              ]
             }
           ],
           "not": {
-            "required": [
-              "inOrder"
-            ],
-            "not": {
-              "required": [
-                "actionsDone"
-              ]
-            }
+            "anyOf": [
+              {
+                "required": [
+                  "inOrder"
+                ],
+                "not": {
+                  "required": [
+                    "actionsDone"
+                  ]
+                }
+              },
+              {
+                "required": [
+                  "opens"
+                ],
+                "properties": {
+                  "opens": {
+                    "const": false
+                  }
+                },
+                "anyOf": [
+                  {
+                    "required": [
+                      "ends"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "outcome"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "actionsDone"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "inOrder"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "approvalsAsked"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "neverAsked"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "readsDone"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "values"
+                    ]
+                  }
+                ]
+              }
+            ]
           }
         }
       },

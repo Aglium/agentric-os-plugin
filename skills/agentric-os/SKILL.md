@@ -152,6 +152,18 @@ that matter, before it goes live. So every new workflow and every change of one 
    - A row about the order of things ("it reads the order before it cancels it"): `actionsDone` with `inOrder: true`.
      "No person is bothered": `neverAsked` (operations, or `any`). "It looks the customer up once, not every time":
      `readsDone` with `times` (`0`: never).
+   - A row about which events the workflow takes ("a refund does not start it", "a message from a supplier is not
+     its business"): `expect.opens: false`. Nothing runs then, so beside it only `neverDone` and `mostCost` may be
+     said; a row about what the case then does is a scenario of its own. `opens: true` makes sure the event does
+     start it; left out, the scenario runs whether or not the event would open a case live.
+   - A row where the person who approves changes the action ("the manager lowers the refund to 450 and approves"):
+     `people.approvals` with `{approve: {changes: {amount: 450}, reason}}`. The action's rules judge it again with the
+     values changed; a value the action does not have, or one the rules never allow, fails the scenario. With the
+     plan given, the check warns about a value the workflow does not give that action, where it can tell.
+   - A row where a person takes the case over from the agent ("the operator steps in instead of answering"):
+     `{takesOver: true}` among `people.answers`, in place of that answer; `people.takesOver: true` has a person take
+     it over whenever the agent asks with no answer left, or hands it to people. The step then leaves by the way the
+     workflow draws for a case taken over, or the case ends with the person (`ends: person`).
    - A workflow that runs other workflows is tried with them, in one world: name the agents and answers they need too,
      and expect what they do as the case's. A workflow only run by others is tried on its own with `situation.given`,
      the values the running step would hand it.
@@ -185,9 +197,10 @@ that matter, before it goes live. So every new workflow and every change of one 
    `run_scenarios` starts nothing and says the cost). Then `run_scenarios` with the `changeId` runs them on exactly what
    it would make live, on a copy rolled back afterwards: nothing is sent, no system is called. A run goes on in the background: `run_scenarios` follows it for up to a minute, then says how far
    it got; follow it with `get_scenario_run`, or stop it with `stop_scenario_run` (it stops at once and passes
-   nothing). A scenario that could not be run (the spending limit reached, a workflow that runs another) fails. Read
-   each failing one (`said`, `differences`, its `steps`), fix the workflow, not the scenario, and run again. Say what
-   the run cost (`spent`).
+   nothing). A scenario that could not be run (the spending limit reached) fails. One whose event opened no case
+   ends as not opened, with why in `said`. Read each failing one (`said`, `differences`, its `steps`: the steps and
+   each way taken between them, from → to with the way's name), fix the workflow, not the scenario, and run again.
+   Say what the run cost (`spent`).
 6. **Show the evidence.** Give the user the run itself: which scenarios passed, which did not and how they differ,
    which of them a person approved (`approved` of each result; only those hold anything), what the run cost, and its
    id (`get_scenario_run`). Never say "I checked it" or "it works" without a run that shows it.
@@ -302,7 +315,9 @@ installation is reached (then the installation checks again when a draft is prop
   `moves` for one that handles the case, `checks` for its checker, or `real: true`), or the scenario fails there; with
   the plan given, the check refuses a way of playing that does not fit how the workflow asks the agent; files are
   given by name with what reading them gives (`situation.files`, `world.files`), details of the installation for the
-  run only under `world.settings`; `mostCost` is in dollars. A tenant's own
+  run only under `world.settings`; `expect.opens: false` goes only with `neverDone` and `mostCost`; a person may
+  approve with values changed (`{approve: {changes, reason}}`) or take the case over (`takesOver`); `mostCost` is in
+  dollars. A tenant's own
   version of a workflow carries no scenarios: they are kept for the workflow every tenant shares.
   `check_scenarios` until `ready`, then `write_scenarios` into the solution's folder (scenarios/<workflow key>.json,
   named under the workflow's entry in solution.yaml as `scenarios`; `propose_solution` proposes them with the

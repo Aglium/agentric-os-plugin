@@ -1328,8 +1328,51 @@ def scenario_result(result):
     lead = {k: result[k] for k in first if k in result}
     if result.get("ends") == "not run":
         lead["said"] = (result.get("said") or "it could not be run") + "; a scenario that could not be run fails"
+    elif result.get("ends") == "not opened":
+        lead["said"] = "the event opened no case, so nothing ran" + (": " + result["said"] if result.get("said") else "")
     lead.update({k: v for k, v in result.items() if k not in lead})
+    if isinstance(result.get("steps"), list):
+        lead["steps"] = steps_said(result["steps"])
     return lead
+
+
+def way_said(way, workflows):
+    """A way a case took between two steps, in one line: from → to, with its name and, when the case went through
+    several workflows, the workflow's."""
+    said = "%s → %s" % (way.get("fromName") or way.get("from") or "?", way.get("toName") or way.get("to") or "?")
+    if way.get("name"):
+        said += " (%s)" % way["name"]
+    if workflows > 1 and way.get("workflow"):
+        said = "%s: %s" % (way["workflow"], said)
+    return said
+
+
+WAYS_SHOWN = 20
+
+
+def steps_said(steps):
+    """What a run went through, with each way taken said in one line, the same way taken again right after said once
+    with how many times, and of a long way through only the first and the last ways, with how many lie between."""
+    workflows = len({s.get("workflow") for s in steps if isinstance(s, dict) and s.get("kind") == "way"})
+    said = []
+    for entry in steps:
+        if isinstance(entry, dict) and entry.get("kind") == "way":
+            way = way_said(entry, workflows)
+            last = said[-1] if said else None
+            if isinstance(last, dict) and last.get("way") == way:
+                last["times"] = last.get("times", 1) + 1
+            else:
+                said.append({"way": way})
+        else:
+            said.append(entry)
+    ways = [i for i, entry in enumerate(said) if isinstance(entry, dict) and "way" in entry]
+    if len(ways) <= 2 * WAYS_SHOWN:
+        return said
+    first, last = ways[WAYS_SHOWN - 1], ways[-WAYS_SHOWN]
+    between = len(ways) - 2 * WAYS_SHOWN
+    # the steps and ways between are left out; what the case met in the world and what moved it on stay
+    kept = [e for e in said[first + 1:last] if not (isinstance(e, dict) and ("way" in e or e.get("kind") == "step"))]
+    return said[:first + 1] + [{"way": "… %d more ways taken …" % between}] + kept + said[last:]
 
 
 def scenario_run(answer):
@@ -1547,8 +1590,9 @@ def run_scenarios(a):
 @tool("get_scenario_run",
       "One run of a workflow's scenarios (its id from run_scenarios or get_scenarios): how far it got (running, done, "
       "stopped), passed or not, and for each scenario whether a person approved it, what was said, how it differs from "
-      "what was expected, the steps the case went through (in the workflows it ran too), the actions it took, the reads "
-      "it made (`reads`), the approvals it asked, and what it cost.",
+      "what was expected, the steps the case went through and the ways taken between them, each way in one line (in the "
+      "workflows it ran too), the actions it took, the reads it made (`reads`), the approvals it asked, and what it "
+      "cost. A scenario whose event opened no case ends as not opened, with why.",
       {"id": S}, ["id"])
 def get_scenario_run(a):
     return scenario_run(call("GET", "/api/scenario-runs/%s" % quote(a["id"])))
@@ -2030,7 +2074,9 @@ SCENARIOS = {"type": "object", "description": "the workflow's scenarios shaped l
              "reply, commands, claimed} or a list} for an agent a step asks | {moves: [{reads, why, and one of action, write, "
              "wait, ask, remember, plan, done, handOver}]} for one that handles the case | {checks: {accepts, remarks, reads} "
              "or a list} for its checker}, every agent the workflow asks named, people: {approvals: {operation: approve | "
-             "decline}, answers: [...]}}, expect: {ends: done | person | waiting | failed, outcome, actionsDone: [{operation, "
+             "decline | {approve: {changes: {name: value}, reason}}}, answers: [text or {takesOver: true}], takesOver: "
+             "true}}, expect: {opens (false: no case opens, and only neverDone and mostCost besides), ends: done | person | "
+             "waiting | failed, outcome, actionsDone: [{operation, "
              "arguments}], inOrder, neverDone, approvalsAsked, neverAsked: [operation or any], readsDone: [{operation, "
              "arguments, times}], values, mostCost (dollars)}}]}; a file: {name, contentType, and at most one of pages: [text "
              "of each page] (with unreadPages: [page numbers] for one read in part), failed: why reading it failed, "

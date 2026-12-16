@@ -342,6 +342,34 @@ class Scenarios(unittest.TestCase):
         self.assertEqual(list(said)[-1], "steps")
         self.assertEqual(said["reads"], result["reads"])
 
+    def test_an_event_that_opened_no_case_says_why(self):
+        said = server.scenario_result({"name": "x", "passed": True, "ends": "not opened",
+                                       "said": "the workflow does not start on order.refunded"})
+        self.assertEqual(said["said"], "the event opened no case, so nothing ran: the workflow does not start on order.refunded")
+
+    def test_the_ways_taken_are_said_in_one_line_each(self):
+        def way(n, to="check", workflow="p1"):
+            return {"kind": "way", "workflow": workflow, "id": "f%d" % n, "name": "paid" if to == "cancel" else None,
+                    "from": "start", "fromName": "Order paid", "to": to, "toName": to.capitalize()}
+        steps = [{"kind": "step", "step": "start"}, way(1, "cancel"), {"kind": "step", "step": "cancel"},
+                 {"kind": "action", "operation": "orders.order.cancel", "said": "recorded"}]
+        said = server.scenario_result({"name": "x", "passed": True, "steps": steps})["steps"]
+        self.assertEqual(said[1], {"way": "Order paid → Cancel (paid)"})
+        self.assertEqual(said[3]["kind"], "action")
+        said = server.steps_said([way(1), way(2, workflow="p2")])
+        self.assertEqual(said[1], {"way": "p2: Order paid → Check"}, "the workflow is said when there are several")
+        said = server.steps_said([way(1), way(2)])
+        self.assertEqual(said, [{"way": "Order paid → Check", "times": 2}])
+        many = []
+        for n in range(60):
+            many += [way(n, "a%d" % n), {"kind": "step", "step": "a%d" % n}]
+        many.append({"kind": "agent", "agent": "x", "said": "done"})
+        said = server.steps_said(many)
+        ways = [e["way"] for e in said if "way" in e]
+        self.assertEqual(len(ways), 2 * server.WAYS_SHOWN + 1)
+        self.assertIn("… 20 more ways taken …", ways)
+        self.assertEqual(said[-1]["kind"], "agent", "what the case met is kept")
+
     def test_a_scenario_that_could_not_be_run_is_said_to_fail(self):
         said = server.scenario_result({"name": "x", "passed": False, "ends": "not run", "said": "the spending limit was reached"})
         self.assertIn("could not be run fails", said["said"])

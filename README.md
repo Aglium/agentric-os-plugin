@@ -110,9 +110,11 @@ as JSON (`write_scenarios`; `propose_solution` then proposes them with their wor
 only where a scenario says so, otherwise it decides, moves or checks as the scenario writes, and one a scenario does
 not name makes it fail; a workflow is tried together with the workflows it runs; a scenario may expect the order of
 actions, approvals never asked and the reads made, and the run shows each read; a scenario gives the case's files with
-what reading them gives, and details of the installation for its run only, changing nothing; on a draft, a draft of the scenarios
+what reading them gives, and details of the installation for its run only, changing nothing; a scenario may expect an
+event to open no case, and have a person approve with values changed or take the case over from an agent; on a draft, a draft of the scenarios
 waiting beside is run with it and the change of criteria is shown), and
-shows you the run (`get_scenarios`, `get_scenario_run`): what passed, what did not and how it differs, what it cost.
+shows you the run (`get_scenarios`, `get_scenario_run`): what passed, what did not and how it differs, the ways each
+case took, what it cost.
 It says what a run should cost before starting it, and starts one that costs money, or whose cost nobody can tell,
 only once you agree; a run goes on in the background, and the agent follows it or stops it (`stop_scenario_run`).
 Scenarios the agent writes are suggestions: only those a person approved hold a change back, and the agent never
