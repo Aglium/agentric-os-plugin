@@ -8,8 +8,9 @@ jobs:
     strategy:
       matrix:
         python: ["3.9", "3.13"]
-    # the runners no longer carry Python 3.9, its image does
-    container: python:${{ matrix.python }}-slim
+    # the runners no longer carry Python 3.9, its image does; taken from the AWS mirror of Docker's official images,
+    # since Docker Hub refuses the shared runners' anonymous pulls when they ask too often (429)
+    container: public.ecr.aws/docker/library/python:${{ matrix.python }}-slim
     steps:
       - uses: actions/checkout@v4
       - run: python3 -m py_compile server/*.py ci/release.py
