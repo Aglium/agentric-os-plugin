@@ -201,6 +201,11 @@ applying drafts, starting programs and reading cases. So the first version is ma
 5. **Go through the working cycle.** The page of step 1 becomes the table of acceptance criteria the user confirms;
    the scenarios made from it are run on the draft and pass before it is applied (the working cycle above). A fix of a
    workflow the installation has is one draft: it keeps Test run or Live as it is.
+6. **Plan the test on real systems with the user.** Scenarios answer for the systems; they do not show what the real
+   systems answer. For that a workflow runs in Test run, where actions are recorded, not carried out, so a case stops
+   at the first step that needs what an action answered. Say so before the first run, and agree how the test goes: on
+   stand-in connections (themselves checked with `check_connection`), with the workflow limited to the test subject
+   (`startWhen`), switched off until the test, with a daily limit for AI.
 
 ## Building a connection, a workflow or a solution
 
