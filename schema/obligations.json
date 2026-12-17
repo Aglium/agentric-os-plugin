@@ -24,11 +24,11 @@
     },
     {
       "kind": "caught",
-      "detail": "the error code the boundary catches, any for one that catches every error",
-      "of": "an error boundary on a step: a refusal, an approval turned down, a calculation that could not be done, a person taking a case over, an unusual situation",
+      "detail": "the error code the boundary catches, any for one that catches every error; for a refusal the connection names (connector.schema.json, refuses) that the boundary catches only by its plain status, or as any error, that code and the reason: <STATUS>:<REASON> or any:<REASON>, such as REJECTED:SIGNED_OUT",
+      "of": "an error boundary on a step: a refusal, an approval turned down, a calculation that could not be done, a person taking a case over, an unusual situation. For a callConnector step whose operation names refusals, also one for each named refusal: caught:<STATUS>_<REASON> where a boundary catches it by its own code (workflow.json, errorCodes), else caught:<STATUS>:<REASON> (or caught:any:<REASON>) of the boundary that catches its status, which says the refusal ends up where any refusal of that status does",
       "holds": true,
-      "said": "the step ending in that error, which the workflow catches",
-      "goneThroughWhen": "the run takes the way out of the boundary"
+      "said": "the step ending in that error, which the workflow catches; for a named refusal, in the words of its when",
+      "goneThroughWhen": "the run takes the way out of the boundary; for an obligation that names a reason, after the system refused with that reason"
     },
     {
       "kind": "late",
@@ -39,10 +39,11 @@
     },
     {
       "kind": "refused",
-      "of": "a callConnector step some of whose refusals (NOT_FOUND, REJECTED, and NOT_VERIFIED for an action) nothing catches",
+      "detail": "none for a plain refusal; <STATUS>_<REASON>, such as REJECTED_SIGNED_OUT, for a refusal the connection names that nothing catches, neither by its own code nor by its status",
+      "of": "a callConnector step some of whose refusals (NOT_FOUND, REJECTED, and NOT_VERIFIED for an action) nothing catches; one more for each named refusal of its operation that nothing catches",
       "holds": true,
-      "said": "the system refusing at that step, which nothing catches, so the case stops",
-      "goneThroughWhen": "the system refuses so at that step"
+      "said": "the system refusing at that step (for a named refusal, in the words of its when), which nothing in the workflow catches, so the case stops",
+      "goneThroughWhen": "the system refuses so at that step; a refusal with a reason also goes through the plain one"
     },
     {
       "kind": "unavailable",
@@ -61,19 +62,19 @@
     },
     {
       "kind": "agentRead",
-      "detail": "<agent>:<connection>.<operation>:refused or <agent>:<connection>.<operation>:unavailable, the agent being the profile whose read it is",
+      "detail": "<agent>:<connection>.<operation>:refused or <agent>:<connection>.<operation>:unavailable, the agent being the profile whose read it is; and <agent>:<connection>.<operation>:refused:<REASON> for each refusal the operation names (connector.schema.json, refuses)",
       "of": "the workflow, once for each agent and each read it may make by itself, whichever runAgent or handleCase steps ask that agent (as the one asked, a helper or a checker); its element is the first step drawn that asks it",
       "holds": true,
       "said": "the system refusing that read, or not answering it, while the agent works: it is told so and goes on with what it has",
-      "goneThroughWhen": "the system refuses that read (NOT_FOUND or REJECTED), or answers UNAVAILABLE, while any step that asks the agent runs"
+      "goneThroughWhen": "the system refuses that read (NOT_FOUND or REJECTED; with that reason, for one that names it, which goes through the plain refused too), or answers UNAVAILABLE, while any step that asks the agent runs"
     },
     {
       "kind": "agentAction",
-      "detail": "<connection>.<operation>:refused, :unavailable, or :approved, :declined, :unanswered where the approval rules may hold it",
+      "detail": "<connection>.<operation>:refused, :unavailable, or :approved, :declined, :unanswered where the approval rules may hold it; and <connection>.<operation>:refused:<REASON> for each refusal the operation names (connector.schema.json, refuses)",
       "of": "a runAgent or handleCase step: each action its agent and the agent's helpers may take by themselves",
       "holds": true,
       "said": "the system refusing that action or not answering it, and, where the approval rules may hold it, a person approving it, declining it or nobody answering",
-      "goneThroughWhen": "the agent's action at that step is refused, not answered, approved, declined, or waits for a person"
+      "goneThroughWhen": "the agent's action at that step is refused (with that reason, for one that names it, which goes through the plain refused too), not answered, approved, declined, or waits for a person"
     },
     {
       "kind": "approval",

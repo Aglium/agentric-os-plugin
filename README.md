@@ -141,7 +141,9 @@ offer, try it on recent events without sending anything, and say how long it too
 
 It builds configurations without the platform's code: connections (their description and their routes on Apache
 Camel, including pages and webhooks a connection serves at `/connections/<name>/` of the installation's address, files
-it gives a case and what a paid call cost), workflows made of the platform's blocks (a step of one may run another
+it gives a case, what a paid call cost, and the ways an action may be refused that a workflow should tell apart, each
+with a reason and when it happens), workflows made of the platform's blocks (a step may handle each refusal its
+operation names apart, by its reason; a step of one may run another
 published workflow inside the same case, chosen by its key or by what an earlier step decided, with the values it hands
 over and takes back; when the workflow run concludes or escalates, the whole case ends so, and what it earns counts for the case), tables of rules, calculations written line by line (lines of words, such as a company's name, among them), a workflow's scenarios, and whole solutions. Each is checked before anything is written or
 proposed, against the schema the installation runs on (what a configuration may say, with Camel's own catalog for

@@ -173,7 +173,8 @@ def check(schema, folder, solution, known=None):
                                   "only for the workflow every tenant shares")
         elif case_type.get("scenarios"):
             check_scenarios_file(schema, report, folder, case_type,
-                                 {"connections": connections, "agents": agents if known.get("agents") is not None else None})
+                                 {"connections": connections, "agents": agents if known.get("agents") is not None else None,
+                                  "refuses": known.get("refuses")})
         else:
             report.warn(where, "has no scenarios: nothing shows that a change of it still does what it must. Write the "
                                "situations it has to handle (write_scenarios) and name the file under scenarios")

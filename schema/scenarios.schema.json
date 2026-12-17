@@ -503,12 +503,27 @@
               ],
               "description": "How the system refused: NOT_FOUND, what was asked for is not there; REJECTED, it refused it; UNAVAILABLE, it could not be reached (connector-contract.json, statuses)"
             },
+            "reason": {
+              "type": "string",
+              "pattern": "^[A-Z][A-Z0-9_]*$",
+              "description": "Which of the refusals the operation's description names it is (connector.schema.json, refuses), such as SIGNED_OUT: the workflow then meets the error <STATUS>_<REASON>, as it would live. Left out: the plain refusal, without a reason. The core refuses a reason the operation does not list, or lists under another status, saying which reasons it has."
+            },
             "message": {
               "type": "string",
               "description": "What it said, as a person would read it"
             }
           },
-          "description": "Instead of answer: the system refuses the call"
+          "description": "Instead of answer: the system refuses the call",
+          "not": {
+            "required": [
+              "reason"
+            ],
+            "properties": {
+              "status": {
+                "const": "UNAVAILABLE"
+              }
+            }
+          }
         }
       },
       "description": "What one operation of a connection answers: an answer or a refusal, never both",

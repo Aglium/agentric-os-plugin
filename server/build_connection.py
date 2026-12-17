@@ -76,6 +76,22 @@ def served_path(description):
     return "/connections/%s/" % (description.get("connector") or "<connector>")
 
 
+def refusals(description):
+    """The refusals each operation names, {operation: [{status, reason, when}]}, for the operations that name any."""
+    named = {}
+    for o in _named((description or {}).get("operations") or [] if isinstance(description, dict) else []):
+        listed = [r for r in o.get("refuses") or [] if isinstance(r, dict) and r.get("status") and r.get("reason")]
+        if listed:
+            named[o["name"]] = listed
+    return named
+
+
+def refusals_said(listed):
+    """The refusals an operation names, in words: REJECTED_SIGNED_OUT (when the account was signed out), ..."""
+    return ", ".join("%s_%s%s" % (r.get("status"), r.get("reason"), " (%s)" % r["when"] if r.get("when") else "")
+                     for r in listed) or "none"
+
+
 def files(description, routes):
     """The connection's files as text: connector.yaml and the routes."""
     written = {"connector.yaml": "# What this connection offers. Built with the agentric-os plugin.\n" + yaml_out.dump(description)}
@@ -112,6 +128,15 @@ def _hold_together(schema, description, report):
             undo = (redo.get("undo") or {}).get("operation")
             if undo and undo not in names:
                 report.problem(at, "is to be cancelled with “%s”, which is not among its actions" % undo)
+        reasons = [r.get("reason") for r in o.get("refuses") or [] if isinstance(r, dict) and r.get("reason")]
+        for reason in sorted(set(r for r in reasons if reasons.count(r) > 1)):
+            report.problem(at + ".refuses", "names the refusal “%s” twice: a reason is said once within its action, "
+                                            "under one status, since a workflow catches it by its reason" % reason)
+        for r in o.get("refuses") or []:
+            if isinstance(r, dict) and isinstance(r.get("when"), str) and not r["when"].strip():
+                report.problem(at + ".refuses", "says nothing of when the system refuses with “%s”: write it in plain "
+                                                "words a person and an agent act on, such as “the account was signed "
+                                                "out of the system”" % r.get("reason"))
         verify = (o.get("verify") or {}).get("operation") if isinstance(o.get("verify"), dict) else None
         if verify and verify not in reads:
             report.problem(at, "is to be checked with “%s”, which is not one of its reads" % verify)
@@ -166,10 +191,13 @@ def _routes_keep_the_contract(schema, description, routes, report):
     promised = [o["name"] for o in _named(description.get("operations") or [])]
     promised += [s["operation"] for s in description.get("eventSources") or [] if isinstance(s, dict) and s.get("operation")]
     pushed = [s.get("name") for s in description.get("eventSources") or [] if isinstance(s, dict) and not s.get("operation")]
-    refusals = set(contract["failures"]["refusals"].values())
+    refusing = set(contract["failures"]["refusals"].values())
+    statuses = {v: k for k, v in contract["failures"]["refusals"].items()}
+    named_refusals = refusals(description)
     helpers = {h["bean"] for h in contract.get("helpers") or []}
     carried = set(runner["builtIn"]) | set(runner["carried"]["camel"])
     components = {c["name"]: c for c in camel["components"]}
+    carrying = [None]  # the operation the route being read carries out
     answered, ids = {}, []
     publishes = []
     pages = []
@@ -252,10 +280,11 @@ def _routes_keep_the_contract(schema, description, routes, report):
             if kind == "loop" and body.get("doWhile") in (True, "true"):
                 _condition(body, here, report)
             if kind == "throwException":
-                if body.get("exceptionType") not in refusals and not guarded:
-                    report.problem(here, "A route refuses with one of: %s" % ", ".join(sorted(refusals)))
+                if body.get("exceptionType") not in refusing and not guarded:
+                    report.problem(here, "A route refuses with one of: %s" % ", ".join(sorted(refusing)))
                 if not body.get("message"):
                     report.problem(here, "says no message: whoever asked reads it, so say what is wrong and what to do")
+                _a_reason(body, here, statuses.get(body.get("exceptionType")), carrying[0], named_refusals, report)
             if kind == "setProperty" and body.get("name") == "eventSource":
                 value = body.get("constant") or body.get("simple") or (body.get("expression") or {}).get("constant")
                 if value and value not in pushed:
@@ -295,6 +324,9 @@ def _routes_keep_the_contract(schema, description, routes, report):
             ids.append(route["id"])
         start = route.get("from") or {}
         uri = start.get("uri") if isinstance(start, dict) else None
+        carrying[0] = None
+        if isinstance(uri, str) and uri.split("?", 1)[0].startswith("direct:%s." % name):
+            carrying[0] = uri.split("?", 1)[0][len("direct:%s." % name):]
         if isinstance(uri, str):
             address = uri.split("?", 1)[0]
             taking = address + "|" + str(sorted((start.get("parameters") or {}).items()))
@@ -339,6 +371,27 @@ def _routes_keep_the_contract(schema, description, routes, report):
     for key in settings | optional:
         if not any(re.search(r"\{\{\??%s(:[^}]*)?\}\}" % re.escape(key), text) for _, text in _texts(routes, "")):
             report.warn("description", "The setting “%s” is listed, but no route uses it" % key)
+
+
+REASON_SAID = re.compile(r"^\s*([A-Z][A-Z0-9_]*):\s")
+
+
+def _a_reason(body, at, status, operation, named, report):
+    """A refusal a route gives with a reason (its message starting REASON: ...): the reason has to be one the operation
+    names under that status, or the connections' program drops it and the caller gets the plain refusal."""
+    message = body.get("message")
+    said = REASON_SAID.match(message) if isinstance(message, str) else None
+    if not said or status is None or operation is None:
+        return
+    reason = said.group(1)
+    listed = named.get(operation) or []
+    if status == "UNAVAILABLE":
+        report.warn(at, "gives the reason “%s” with UNAVAILABLE, which takes none: a system that does not answer gives "
+                        "no reasons, so the caller gets UNAVAILABLE as it is" % reason)
+    elif not any(r.get("status") == status and r.get("reason") == reason for r in listed):
+        report.warn(at, "refuses “%s” with the reason “%s”, which the description does not name under %s, so the "
+                        "connections' program drops it and the caller gets %s as it is. Name it under refuses of the "
+                        "action (it names: %s)" % (operation, reason, status, status, refusals_said(listed)))
 
 
 def _a_page(description, address, at, report):

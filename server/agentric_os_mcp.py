@@ -1517,12 +1517,12 @@ AGENTS_OWN = ("agentRead", "agentAction")
 
 def read_of(o):
     """Whose read an agentRead row is and through which operation: (agent, "connection.operation"), from the row or from
-    its id (<workflow>/<step>/agentRead:<agent>:<connection>.<operation>:<outcome>)."""
+    its id (<workflow>/<step>/agentRead:<agent>:<connection>.<operation>:<outcome>[:<REASON>])."""
     detail = str(o.get("id") or "").rpartition("/")[2]
     detail = detail[len("agentRead:"):] if detail.startswith("agentRead:") else ""
     parts = detail.split(":")
     agent = o.get("agent") or (parts[0] if len(parts) >= 3 else None)
-    operation = o.get("operation") or (parts[-2] if len(parts) >= 2 else None)
+    operation = o.get("operation") or (parts[1] if len(parts) >= 3 else parts[0] if len(parts) == 2 else None)
     return agent or "?", operation or "?"
 
 
@@ -2093,6 +2093,7 @@ def known_here(solution=None, folder=None, connections=None):
         connectors = call("GET", "/api/connectors")
         known["connections"] = {c["name"]: {o.get("name"): o.get("kind", "command") for o in (c.get("manifest") or {}).get("operations") or []}
                                 for c in connectors}
+        known["refuses"] = {c["name"]: build_connection.refusals(c.get("manifest") or {}) for c in connectors}
         for c in connectors:
             for source in (c.get("manifest") or {}).get("eventSources") or []:
                 if source.get("operation"):
@@ -2116,6 +2117,7 @@ def known_here(solution=None, folder=None, connections=None):
         if isinstance(description, dict) and description.get("connector"):
             offered = {o.get("name"): o.get("kind", "command") for o in description.get("operations") or [] if isinstance(o, dict)}
             known.setdefault("connections", {})[description["connector"]] = offered
+            known.setdefault("refuses", {})[description["connector"]] = build_connection.refusals(description)
     if isinstance(solution, dict):
         case_types = [c for c in solution.get("caseTypes") or [] if isinstance(c, dict) and c.get("key")]
         if known.get("workflows") is not None:
@@ -2341,7 +2343,7 @@ SCENARIOS = {"type": "object", "description": "the workflow's scenarios shaped l
 
 def scenarios_known(a):
     known = known_here(a.get("solution"), a.get("folder"), a.get("connections"))
-    known = {k: known[k] for k in ("connections", "agents") if k in known}
+    known = {k: known[k] for k in ("connections", "agents", "refuses") if k in known}
     try:
         # the installation's details, and those the solution being built brings; left out when it cannot say
         details = {s.get("key") for s in call("GET", "/api/settings") if isinstance(s, dict) and s.get("key")}

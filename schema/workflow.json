@@ -84,5 +84,15 @@
     },
     "rule": "Set forPeople on a handleCase step whose cases a person finishes by hand, so that every such case says the same clear thing to do"
   },
+  "errorCodes": {
+    "description": "The codes an error boundary catches (errorEventDefinition errorRef naming an error whose errorCode is one of these), and an event sub-process starts on. A boundary with no code catches every error.",
+    "ofBlocks": "Each block ends only with the errors its entry in blocks.json lists, such as NOT_FOUND or REJECTED for callConnector.",
+    "refusalWithReason": {
+      "form": "<STATUS>_<REASON>",
+      "pattern": "^(NOT_FOUND|REJECTED)_[A-Z][A-Z0-9_]*$",
+      "example": "REJECTED_SIGNED_OUT",
+      "description": "A refusal the connection names: of a callConnector step whose operation lists it in its description (connector.schema.json, refuses), its status and reason joined by _. The step ends with this code only when something in its scope catches exactly it (a boundary on the step, an event sub-process, or a boundary of a sub-process it is in); otherwise it ends with the plain status, as a refusal without a reason does. So a boundary catching REJECTED goes on catching every rejection that nothing catches by its own code, and a boundary with no code catches either way. A step never ends with a code of this form that its operation does not name."
+    }
+  },
   "commands": "A step that calls a command goes through the workflow's policy: it may go out, wait for a person, or be refused. A new workflow starts in Test run (shadow), which records what it would do and sends nothing."
 }

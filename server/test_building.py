@@ -201,6 +201,42 @@ class Connection(unittest.TestCase):
         self.assertEqual({"name", "contentType", "content", "url"}, set(contract["files"]["shape"]["files"][0]))
 
 
+    def test_an_action_names_its_refusals_once_each_in_words(self):
+        description = copy.deepcopy(DESCRIPTION)
+        description["operations"][1]["refuses"] = [
+            {"status": "REJECTED", "reason": "SIGNED_OUT", "when": "the account was signed out of the shop"},
+            {"status": "NOT_FOUND", "reason": "SIGNED_OUT", "when": " "},
+            {"status": "UNAVAILABLE", "reason": "DOWN", "when": "the shop is down"}]
+        said = " / ".join(p["what"] for p in build_connection.check(SCHEMA, description, ROUTES).problems)
+        self.assertIn("names the refusal “SIGNED_OUT” twice", said)
+        self.assertIn("says nothing of when the system refuses with “SIGNED_OUT”", said)
+        self.assertIn("UNAVAILABLE", said, "UNAVAILABLE has no reasons")
+        description["operations"][1]["refuses"] = [
+            {"status": "REJECTED", "reason": "SIGNED_OUT", "when": "the account was signed out of the shop"},
+            {"status": "REJECTED", "reason": "CHANGED", "when": "the order changed meanwhile"}]
+        self.assertEqual([], build_connection.check(SCHEMA, description, ROUTES).problems)
+        self.assertEqual({"order.cancel": description["operations"][1]["refuses"]}, build_connection.refusals(description))
+        self.assertIn("refuses:", build_connection.files(description, ROUTES)["connector.yaml"])
+
+    def test_a_route_gives_only_a_reason_its_action_names(self):
+        description = copy.deepcopy(DESCRIPTION)
+        description["operations"][1]["refuses"] = [
+            {"status": "REJECTED", "reason": "SIGNED_OUT", "when": "the account was signed out of the shop"}]
+        refusing = "com.aglium.agentricos.runner.Refusal$"
+        routes = copy.deepcopy(ROUTES)
+        routes[1]["route"]["from"]["steps"] += [
+            {"throwException": {"id": "orders.cancel.out", "exceptionType": refusing + "Rejected",
+                                "message": "SIGNED_OUT: the shop signed the account out"}},
+            {"throwException": {"id": "orders.cancel.late", "exceptionType": refusing + "Rejected",
+                                "message": "LATE: the order has shipped"}},
+            {"throwException": {"id": "orders.cancel.down", "exceptionType": refusing + "Unavailable",
+                                "message": "DOWN: the shop does not answer"}}]
+        warned = " / ".join(w["what"] for w in build_connection.check(SCHEMA, description, routes).warnings)
+        self.assertNotIn("“SIGNED_OUT”", warned)
+        self.assertIn("refuses “order.cancel” with the reason “LATE”, which the description does not name under REJECTED", warned)
+        self.assertIn("it names: REJECTED_SIGNED_OUT (the account was signed out of the shop)", warned)
+        self.assertIn("gives the reason “DOWN” with UNAVAILABLE, which takes none", warned)
+
 CALCULATION = {
     "name": "What a company is worth",
     "lines": [
@@ -358,6 +394,41 @@ class Workflow(unittest.TestCase):
         plan["steps"][2]["fields"]["table"] = "order-lines"
         self.assertNotIn("claimed", self.problems(plan, {"claims": {"order-reader": None}}))
 
+
+    REFUSING = {"connections": {"orders": {"order.get": "read", "order.cancel": "command"}},
+                "refuses": {"orders": {"order.get": [
+                    {"status": "NOT_FOUND", "reason": "ARCHIVED", "when": "the order was archived"},
+                    {"status": "REJECTED", "reason": "SIGNED_OUT", "when": "the account was signed out"}]}}}
+
+    def test_a_refusal_the_connection_names_is_a_way_out_of_its_own(self):
+        plan = copy.deepcopy(PLAN)
+        report = build_workflow.check(SCHEMA, plan, self.REFUSING)
+        self.assertEqual([], report.problems)
+        offered = " / ".join(w["what"] for w in report.warnings)
+        self.assertIn("calls “orders.order.get”, which names refusals of its own: NOT_FOUND_ARCHIVED (the order was "
+                      "archived), REJECTED_SIGNED_OUT (the account was signed out)", offered)
+        plan["steps"][0]["onError"].update({"NOT_FOUND_ARCHIVED": "gone", "REJECTED_SIGNED_OUT": "late"})
+        report = build_workflow.check(SCHEMA, plan, self.REFUSING)
+        self.assertEqual([], report.problems)
+        self.assertNotIn("names refusals of its own", " / ".join(w["what"] for w in report.warnings))
+        xml = build_workflow.bpmn(SCHEMA, plan, "orders-care")
+        self.assertIn('errorCode="REJECTED_SIGNED_OUT"', xml)
+        ElementTree.fromstring(xml)
+
+    def test_a_refusal_the_connection_does_not_name_is_refused(self):
+        plan = copy.deepcopy(PLAN)
+        plan["steps"][0]["onError"]["REJECTED_ARCHIVED"] = "gone"
+        said = self.problems(plan, self.REFUSING)
+        self.assertIn("“orders.order.get” never refuses with the reason ARCHIVED under REJECTED: the refusals it names "
+                      "are NOT_FOUND_ARCHIVED (the order was archived), REJECTED_SIGNED_OUT", said)
+        self.assertIn("Catch REJECTED for any such refusal", said)
+        known = dict(self.REFUSING, refuses={"orders": {}})
+        self.assertIn("it names no refusals of its own", self.problems(plan, known))
+        report = build_workflow.check(SCHEMA, plan)
+        self.assertEqual([], report.problems, "without the connection's description it cannot be told")
+        self.assertIn("cannot be told here", " / ".join(w["what"] for w in report.warnings))
+        plan["steps"][2]["onError"] = {"REJECTED_SIGNED_OUT": "gone"}
+        self.assertIn("never ends with REJECTED_SIGNED_OUT", self.problems(plan), "only a call of a connection ends so")
 
 VALUING = {
     "key": "valueCompany", "name": "Value a company", "start": "choose",
@@ -684,6 +755,26 @@ class Scenarios(unittest.TestCase):
         wrong = copy.deepcopy(SCENARIOS)
         wrong["scenarios"][1]["name"] = "a paid order is thanked for "
         self.assertIn("Two scenarios are called", self.problems(wrong))
+
+    def test_a_refusal_with_a_reason_is_one_the_operation_names_under_that_status(self):
+        known = dict(self.KNOWN, refuses={"orders": {"order.get": [
+            {"status": "NOT_FOUND", "reason": "ARCHIVED", "when": "the order was archived"},
+            {"status": "REJECTED", "reason": "SIGNED_OUT", "when": "the account was signed out"}]}})
+        given = copy.deepcopy(SCENARIOS)
+        refused = given["scenarios"][1]["world"]["connections"][0]["refused"]
+        refused["reason"] = "ARCHIVED"
+        self.assertEqual("", self.problems(given, known))
+        refused["reason"] = "SIGNED_OUT"
+        self.assertIn("has “orders.order.get” refused NOT_FOUND with the reason SIGNED_OUT, which it does not name under "
+                      "NOT_FOUND: the reasons it names under NOT_FOUND are ARCHIVED", self.problems(given, known))
+        refused.update(status="REJECTED", reason="LATE")
+        self.assertIn("the reasons it names under REJECTED are SIGNED_OUT", self.problems(given, known))
+        self.assertIn("it names no reasons", self.problems(given, dict(known, refuses={"orders": {}})))
+        self.assertEqual("", self.problems(given, self.KNOWN), "without the descriptions the installation checks it")
+        refused.update(status="UNAVAILABLE", reason="DOWN")
+        self.assertTrue(self.problems(given), "UNAVAILABLE takes no reason")
+        refused.update(status="NOT_FOUND", reason="archived")
+        self.assertTrue(self.problems(given), "a reason is written in capitals")
 
     def test_a_scenario_says_what_it_has_to_come_to(self):
         wrong = copy.deepcopy(SCENARIOS)

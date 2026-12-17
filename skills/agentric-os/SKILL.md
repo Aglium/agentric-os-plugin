@@ -139,7 +139,9 @@ that matter, before it goes live. So every new workflow and every change of one 
    state is “not checked”: a workflow is not ready to go live while one is, because only a live run would show what
    it does there. Rows only shown never hold anything back. Bring the user situations the table missed.
 3. **Turn the table into scenarios.** One scenario or more per row: the event that opens the case, what each system
-   answers (`answer`, or `refused` with how it refuses), how each agent behaves (`decides` as written, or `real: true`
+   answers (`answer`, or `refused` with how it refuses, and with `reason` for a refusal the operation names under
+   that status, such as `{status: REJECTED, reason: SIGNED_OUT}`; the check refuses a reason the operation does not
+   name there and says which it does), how each agent behaves (`decides` as written, or `real: true`
    at its cost, with `mostCost`), what people say, and under `expect` what the row says: how it ends, the actions done
    and never done, the approvals asked, the values held (a cost alone checks nothing). A read nobody answers fails the
    scenario, and so does an agent the workflow asks that the scenario does not name (it is never asked in its place),
@@ -301,7 +303,12 @@ installation is reached (then the installation checks again when a draft is prop
   `<installation address>/connections/<name>/<path>` (`pagesAt` in apply_change's answer). Write a page's links
   relative, or with the prefix the header `X-Forwarded-Prefix` gives; ids with a slash go in the query, not the path;
   uploads are multipart or `application/octet-stream`, not a web form. A route without `serves: http` that starts
-  at `platform-http:` is refused by the check. An event or an operation's answer may bring files (`files`: each
+  at `platform-http:` is refused by the check. An action the system refuses in ways a workflow should tell apart
+  (signed out, changed meanwhile) names them under `refuses`: `{status: NOT_FOUND|REJECTED, reason: SIGNED_OUT, when:
+  "the account was signed out of the system"}`, each reason once within the action, with `when` in words a person and
+  an agent act on (UNAVAILABLE has none). Name only refusals that call for different handling. A route gives the
+  reason with the refusal; one the action does not name under that status is dropped and the caller gets the plain
+  refusal. An event or an operation's answer may bring files (`files`: each
   `{name, contentType, content}` in Base64 or `{name, url}` on the internet): each becomes a file of the case, and
   the workflow reads it as `${event.files[0].id}` or `${<result>.files[0].id}`. A call paid by itself says its cost
   as `usage.costUsd`. The program's helpers (`connection_contract`) compose a .pptx or .docx from a template
@@ -309,7 +316,10 @@ installation is reached (then the installation checks again when a draft is prop
   (`workbook`) and the text of a web page (`webPage`).
 - **A workflow**: `workflow_parts` (the blocks, their fields and how they end; what else a workflow may contain), then a
   plan: steps that are blocks, choices, values worked out, approvals, other workflows run and ends, with `next`,
-  `onError` and timers.
+  `onError` and timers. A step that calls an operation naming its refusals may catch each by its code,
+  `<STATUS>_<REASON>` (`REJECTED_SIGNED_OUT`), under `onError`; the check lists the codes it does not catch, which
+  end where their status does (or stop the case when nothing catches that), and refuses a reason the operation does
+  not name. Catching `REJECTED` still catches every rejection not caught by its own code.
   `check_workflow_plan` until `ready` (give the solution and connections being built, so their agents, texts, rules and
   operations count), then `write_workflow` into the solution's folder or `propose_workflow` as a draft: a new workflow in
   Test run, one the installation has in Test run or Live as it is.

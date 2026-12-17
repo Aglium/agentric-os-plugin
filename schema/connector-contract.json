@@ -25,6 +25,11 @@
       "NOT_FOUND": "com.aglium.agentricos.runner.Refusal$NotFound",
       "REJECTED": "com.aglium.agentricos.runner.Refusal$Rejected",
       "UNAVAILABLE": "com.aglium.agentricos.runner.Refusal$Unavailable"
+    },
+    "reason": {
+      "header": "agentricos-reason",
+      "beside": "agentricos-status",
+      "rule": "A refusal of NOT_FOUND or REJECTED may say which of the operation's named refusals it is (connector.schema.json, refuses): Refusal$NotFound and Refusal$Rejected take a reason, a key in capitals such as SIGNED_OUT, with the message, and the program answers it in the header agentricos-reason beside agentricos-status. A reason the description does not list under that status is not passed on: the program drops it, logs it, and the caller gets the plain refusal with a note. UNAVAILABLE takes no reason. A workflow catches a refusal with a reason by the error code <STATUS>_<REASON> (workflow.json, errorCodes)."
     }
   },
   "statuses": {

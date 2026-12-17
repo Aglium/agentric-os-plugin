@@ -131,7 +131,8 @@ def arguments_taken(plan, ref):
 
 def check(schema, given, known=None, plan=None):
     """What is wrong with a workflow's scenarios and what is worth knowing, as a report. known: what the installation
-    or the solution offers ({"connections": {name: {operation: kind}}, "agents": set}, each left out when unknown);
+    or the solution offers ({"connections": {name: {operation: kind}}, "agents": set, "refuses": {name: {operation:
+    [{status, reason, when}]}}, each left out when unknown);
     plan: the workflow's plan, to check that every agent it asks is named."""
     report = Report()
     known = known or {}
@@ -211,6 +212,28 @@ def check(schema, given, known=None, plan=None):
             report.warn(at, "%s names “%s” of “%s” as an action, but it only reads: a read is never an action taken"
                         % (called, name, connection))
 
+    named_refusals = known.get("refuses")
+
+    def refusal_reason(entry, at, called):
+        """A refusal answered with a reason: one the operation names under that status, as the installation checks."""
+        refused = entry.get("refused") if isinstance(entry.get("refused"), dict) else {}
+        reason, status = refused.get("reason"), refused.get("status")
+        if not reason or named_refusals is None or "." not in str(entry.get("operation")):
+            return
+        connection, name = entry["operation"].split(".", 1)
+        if connection not in named_refusals:
+            return
+        listed = named_refusals[connection].get(name) or []
+        if any(r.get("status") == status and r.get("reason") == reason for r in listed):
+            return
+        under = [r.get("reason") for r in listed if r.get("status") == status]
+        report.problem(at, "%s has “%s” refused %s with the reason %s, which it does not name under %s: %s. Leave the "
+                           "reason out for a plain refusal" % (
+                               called, entry["operation"], status, reason, status,
+                               ("the reasons it names under %s are %s" % (status, ", ".join(under))) if under else
+                               ("it names %s" % ", ".join("%s under %s" % (r.get("reason"), r.get("status")) for r in listed)
+                                if listed else "it names no reasons")))
+
     seen = {}
     for i, scenario in enumerate(scenarios["scenarios"]):
         name = str(scenario.get("name") or "").strip()
@@ -232,6 +255,7 @@ def check(schema, given, known=None, plan=None):
         for j, entry in enumerate(world.get("connections") or []):
             where = "%s.world.connections[%d]" % (at, j)
             operation(entry["operation"], where, called)
+            refusal_reason(entry, where, called)
             if entry.get("afterAction"):
                 operation(entry["afterAction"], where, called, action=True)
             same = (entry["operation"], json.dumps(entry.get("when"), sort_keys=True), entry.get("afterAction"))

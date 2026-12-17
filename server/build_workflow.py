@@ -31,6 +31,8 @@ KEY = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 WORKFLOW = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]*$")
 DEFAULT = re.compile(r"Default:\s*([A-Za-z_][A-Za-z0-9_]*)")
 ESTIMATE = ("byHandMinutes", "byHandRole", "brings", "forPeople")
+# a refusal the connection names, caught by its own code (workflow.json, errorCodes.refusalWithReason)
+REFUSAL_WITH_REASON = re.compile(r"^(NOT_FOUND|REJECTED)_([A-Z][A-Z0-9_]*)$")
 
 
 class Report:
@@ -165,12 +167,15 @@ def _check_step(step, by_id, blocks, known, report, key=None, workflow=None):
             if f.get("required") and f["kind"] != "group" and fields.get(f["name"]) in (None, ""):
                 report.problem(where, "“%s” needs %s (%s): %s" % (block["name"], f["name"], f["label"], f["description"]))
         for code in step.get("onError") or {}:
+            if code != "*" and REFUSAL_WITH_REASON.match(code) and _refusal_named(code, step, block, fields, known, report):
+                continue
             if code != "*" and code not in (block.get("errors") or []):
                 report.problem("%s.onError.%s" % (where, code), "“%s” never ends with %s. It can end with: %s"
                                % (block["name"], code, ", ".join(block.get("errors") or []) or "nothing that can be caught"))
         if step.get("timer") is not None and block.get("element") != "bpmn:ReceiveTask":
             report.warn(where, "has a timer: the step is cut short when the time comes")
         _check_names(step, block, fields, known, report)
+        _offer_refusals(step, fields, known, report)
     if kind == "set":
         if not isinstance(step["set"], dict) or not step["set"]:
             report.problem(where, "set: says which values to work out, {name: \"${...}\"}")
@@ -268,6 +273,61 @@ def runs_again(called, is_this, calls, seen=None):
         if way:
             return [called] + way
     return []
+
+
+def _named_refusals(fields, known):
+    """The refusals the operation a step calls names ([{status, reason, when}]), or None when that cannot be told: the
+    connection or operation is worked out when the case runs, or its description is not known."""
+    connection, operation = fields.get("connector"), fields.get("operation")
+    if not all(isinstance(v, str) and v and "${" not in v for v in (connection, operation)):
+        return None
+    described = (known.get("refuses") or {}).get(connection)
+    if described is None:
+        return None
+    return described.get(operation) or []
+
+
+def _said(listed):
+    return ", ".join("%s_%s%s" % (r.get("status"), r.get("reason"), " (%s)" % r["when"] if r.get("when") else "")
+                     for r in listed)
+
+
+def _refusal_named(code, step, block, fields, known, report):
+    """A way out of a step for one of the refusals its operation names, <STATUS>_<REASON>: only callConnector ends with
+    one, and only with a reason the operation names under that status. True when the code is taken (or warned about),
+    False to say it as any code the block never ends with."""
+    status, reason = REFUSAL_WITH_REASON.match(code).groups()
+    if block.get("key") != "callConnector":
+        return False
+    where = "steps[%s].onError.%s" % (step["id"], code)
+    listed = _named_refusals(fields, known)
+    called = "%s.%s" % (fields.get("connector"), fields.get("operation"))
+    if listed is None:
+        report.warn(where, "is caught as a refusal “%s” names, which cannot be told here: a reason its description does "
+                           "not name under %s never comes, and the step ends with %s as it is" % (called, status, status))
+    elif not any(r.get("status") == status and r.get("reason") == reason for r in listed):
+        report.problem(where, "“%s” never refuses with the reason %s under %s: %s. Catch %s for any such refusal"
+                       % (called, reason, status,
+                          "the refusals it names are " + _said(listed) if listed else "it names no refusals of its own",
+                          status))
+    return True
+
+
+def _offer_refusals(step, fields, known, report):
+    """The ways out a step may take for the refusals its operation names, when it does not catch them by their codes:
+    each then ends where its status does, or stops the case when nothing catches that either."""
+    listed = _named_refusals(fields, known)
+    if not listed:
+        return
+    caught = set(step.get("onError") or {})
+    left = [r for r in listed if "%s_%s" % (r.get("status"), r.get("reason")) not in caught]
+    if not left:
+        return
+    report.warn("steps[%s]" % step["id"],
+                "calls “%s.%s”, which names refusals of its own: %s. Catch one by its code under onError to handle it "
+                "apart; one not caught so ends where its status does (%s), or stops the case when nothing catches that"
+                % (fields.get("connector"), fields.get("operation"), _said(left),
+                   ", ".join(sorted({r.get("status") for r in left}))))
 
 
 def _check_names(step, block, fields, known, report):
