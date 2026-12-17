@@ -5,6 +5,8 @@ does adds a line under Unreleased in the same commit (see AGENTS.md).
 
 ## Unreleased
 
+## 0.4.0 — 2026-12-18
+
 - Connections follow the installation's own check against a stand-in of their system. `propose_connection` sends the stand-in with the draft; leaving it out keeps the one the connection has, and only `removeStandIn`, on the user's word, takes it away. `check_connection` passes on how the installation's check of the files came out (as they are now, or a draft's with `changeId`): what failed first, operation by operation in words, with what came back and what to do, then what could not be tried, and apart from them what to change in the routes for whoever writes them. `list_connections` says how each connection's check came out, and `propose_connection` how far the draft's has got. A change held back by a connection's check says whether it is still being checked, could not be checked at all or failed, and what to do. **Needs:** `agentric-os` ab36c03.
 
 - `check_workflow` (and the installation's reading in `check_workflow_plan` and `propose_workflow`) tells the questions about how a workflow is drawn that are open, which hold a change back, from those a person said are as intended, those only shown and plain warnings, as the installation now marks each (the schema at `agentric-os-schema` ee44ff2, its copy synced). A change held back says, workflow by workflow, what holds it (its scenarios, situations not checked, questions open) and what to do for each, and sends to run the scenarios only where they hold it. The most one case may spend on AI comes as a figure (`mostSpend`), and a question about a workflow as a whole names no step. **Needs:** `agentric-os` 9981752.
