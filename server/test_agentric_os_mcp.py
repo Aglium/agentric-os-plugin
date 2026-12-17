@@ -665,6 +665,94 @@ class Obligations(unittest.TestCase):
         self.assertEqual(said["status"], "APPLIED")
         self.assertIn("could not be read", said["obligations"])
 
+    QUESTIONED = dict(OBLIGATIONS, counts=dict(OBLIGATIONS["counts"], open=0, questions={"total": 5, "open": 1,
+                                                                                        "intended": 1, "shown": 2}),
+                      obligations=[o for o in OBLIGATIONS["obligations"] if o["state"] != "not checked"],
+                      questions=[
+                          {"id": "orderThanks/read/question:refusalGoesOn:REJECTED", "step": "read",
+                           "stepName": "Read the order", "kind": "refusalGoesOn", "effect": "held", "state": "open",
+                           "about": ["orderThanks/read/caught:REJECTED"],
+                           "said": "If the shop refuses “Read the order”, the case goes on to “Write the thanks”, "
+                                   "exactly as if it had read it."},
+                          {"id": "orderThanks/write/question:otherSystem:crm.customer", "step": "write",
+                           "kind": "otherSystem", "effect": "refused", "state": "open",
+                           "said": "“Write the thanks” puts in “customer” of the connection “crm”, and no step reads it"},
+                          {"id": "orderThanks/big/question:unused:extra", "step": "big", "kind": "unused",
+                           "effect": "held", "state": "as intended", "said": "“extra” is never used",
+                           "intended": {"why": "kept for the report", "by": "Ann Lee"}},
+                          {"id": "orderThanks/orderThanks/question:mostSpend", "kind": "mostSpend", "effect": "shown",
+                           "state": "shown", "said": "One case can spend up to $2.50 on AI"},
+                          {"id": "orderThanks/late/question:unlimitedWait", "kind": "unlimitedWait", "effect": "shown",
+                           "state": "shown", "said": "Nothing limits how long a handover waits"}],
+                      questionsGone=[{"id": "orderThanks/old/question:unused:x", "said": "“x” is never used",
+                                      "why": "a log", "by": "Ann Lee"}])
+
+    def test_questions_about_how_it_is_drawn_lead_with_what_refuses_and_what_holds(self):
+        rights = {"applyDespite": {"people": ["Ann Lee"], "said": "Ann Lee"}}
+        with self.installation(obligations=self.QUESTIONED, rights=rights):
+            said = server.get_obligations({"workflow": "orderThanks"})
+        self.assertEqual(list(said)[:6], ["notReady", "workflow", "said", "notChecked", "refusesPublishing", "questionsOpen"])
+        self.assertIn("1 question about how the workflow “Thank a customer” is drawn is open, such as: If the shop "
+                      "refuses “Read the order”", said["notReady"])
+        self.assertIn("answered by changing the workflow so that it no longer arises", said["notReady"])
+        self.assertIn("Ann Lee, in the Control Center, never an access token. A scenario does not answer it", said["notReady"])
+        self.assertNotIn("Only a live run would show", said["notReady"], "no situation is left not checked")
+        self.assertEqual(said["questionsOpen"][0]["situations"], ["orderThanks/read/caught:REJECTED"])
+        self.assertEqual(said["questionsOpen"][0]["step"], "Read the order")
+        self.assertIn("no step reads it", said["refusesPublishing"][0]["said"])
+        self.assertEqual(said["questionsIntended"][0]["why"], "kept for the report")
+        self.assertEqual(said["questionsShown"], ["One case can spend up to $2.50 on AI",
+                                                  "Nothing limits how long a handover waits"])
+        self.assertIn("was said to be as intended, because a log (Ann Lee); the workflow no longer has that question",
+                      said["questionsGone"][0])
+        self.assertNotIn("questions", said)
+
+    def test_a_draft_is_not_applied_while_a_question_is_open_unless_the_user_still_wants_it(self):
+        applied = {"id": "c1", "kind": "workflow", "target": "orderThanks", "status": "APPLIED"}
+        with self.installation(obligations=self.QUESTIONED, applied=applied):
+            said = server.apply_change({"id": "c1"})
+        self.assertEqual(self.posted, [], "nothing is applied")
+        self.assertIn("1 question about how", said["applied"])
+        self.assertIn("the questions open", said["applied"])
+        with self.installation(obligations=self.QUESTIONED, applied=applied):
+            said = server.apply_change({"id": "c1", "uncheckedAgreed": True})
+        self.assertEqual([p for p, _ in self.posted], ["/api/changes/c1/apply"])
+        self.assertIn("1 question about how", said["notChecked"])
+
+    def test_the_installations_reading_of_a_drawing_is_said_in_groups(self):
+        found = [{"error": True, "elementId": "write", "message": "“Write the thanks” puts in “customer” of “crm”"},
+                 {"error": False, "elementId": "read", "message": "If the shop refuses “Read the order”, the case goes on"}]
+        with mock.patch.object(server, "call", return_value=found):
+            said = server.check_workflow({"processKey": "orderThanks", "bpmnXml": "<definitions/>"})
+        self.assertFalse(said["ready"])
+        self.assertIn("Publishing it is refused: 1 thing cannot work as drawn", said["said"])
+        self.assertEqual(said["refusesPublishing"], [{"said": found[0]["message"], "step": "write"}])
+        self.assertEqual(said["warnings"][0]["step"], "read")
+        with mock.patch.object(server, "call", return_value=[]):
+            said = server.check_workflow({"processKey": "orderThanks", "bpmnXml": "<definitions/>"})
+        self.assertEqual(said, {"ready": True, "said": "Nothing refuses publishing it."})
+
+    def test_a_plan_is_read_by_the_installation_too(self):
+        plan = {"key": "orderThanks", "name": "Thank", "start": "done", "byHandMinutes": 1,
+                "steps": [{"id": "done", "end": True}]}
+
+        def call(method, path, body=None, query=None):
+            if path == "/api/case-types/validate":
+                self.assertIn("orderThanks", body["bpmnXml"])
+                return [{"error": True, "elementId": "done", "message": "it cannot work"}]
+            if path in ("/api/connectors", "/api/agents", "/api/texts", "/api/decisions", "/api/calculation-sheets",
+                        "/api/case-types"):
+                return []
+            raise server.Refused("not there", 404, {})
+        with mock.patch.object(server, "call", side_effect=call):
+            said = server.check_workflow_plan({"plan": plan})
+        self.assertFalse(said["ready"])
+        self.assertEqual(said["installationSays"]["refusesPublishing"][0]["said"], "it cannot work")
+        with mock.patch.object(server, "call", side_effect=server.Refused("not reached", 503, {})):
+            said = server.check_workflow_plan({"plan": plan})
+        self.assertTrue(said["ready"])
+        self.assertNotIn("installationSays", said, "offline the plan alone is checked")
+
     def test_a_proposed_workflow_is_not_presented_as_ready(self):
         with self.installation():
             draft = server.propose_change({"kind": "workflow", "target": "orderThanks", "payload": {}, "note": "x"})

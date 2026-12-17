@@ -37,7 +37,8 @@ is made of the same few general parts, and you change them through the `agentric
 2. **Every change is a draft.** `propose_change` stores it and changes nothing live. Always give a `note` saying why,
    in words the person who applies it will read. Fix problems the draft comes back with (`update_change`).
 3. **Check workflows before proposing them.** Build processes only from the blocks `list_blocks` describes, run
-   `check_workflow`, fix every error. A new workflow goes in as Test run (`shadow: true`): it records the actions it
+   `check_workflow`, fix every error (`refusesPublishing`), and read the warnings: questions about how it is drawn
+   among them hold a change back once proposed. A new workflow goes in as Test run (`shadow: true`): it records the actions it
    would take and sends none. Going Live is its own, later change.
 4. **Try a change on its examples before it is applied.** An agent or a workflow may have examples: finished cases
    with a known right answer (`list_examples`). A draft of it is tried on them, by itself when there are 5 or more,
@@ -202,6 +203,16 @@ that matter, before it goes live. So every new workflow and every change of one 
      access token is refused. Somebody with the right “Applies changes despite scenarios” marks it in the Control
      Center, saying why; name who (`get_obligations` says it). A mark whose situation the workflow no longer has is
      gone (`marksGone`, with what it said and why it was made): tell the user.
+   - The installation also reads the drawing itself, without running it, and asks **questions about how it is
+     drawn**: a refusal that goes on as if the system had answered, a value worked out and never used, a missing
+     answer quietly replaced by a fixed number, an agent's giving up sent the way of an outcome, a wait with no time
+     limit, a value set only on some ways. `get_obligations` lists what refuses publishing (`refusesPublishing`), the
+     questions open (`questionsOpen`, with the situations they concern), those a person said are as intended, and
+     those only shown (money, waits nothing can limit yet). Deal with the questions before writing scenarios: a
+     scenario does not answer one, since it may expect the wrong thing. Show each to the user and offer the change of
+     the drawing that makes it no longer arise. If the user says the drawing is right as it is, saying it is as
+     intended is a person's decision, never yours: an access token is refused. Somebody with the right “Applies
+     changes despite scenarios” does it in the Control Center, saying why; name who.
    `check_scenarios` until `ready`, then `propose_scenarios` (or `write_scenarios` into a solution).
    Scenarios you write are suggestions: only scenarios a person approved hold a change back. The user, or whoever
    holds the role “Approves scenarios”, reads each one and approves it in the Control Center (or `approve_scenarios`,
@@ -212,6 +223,10 @@ that matter, before it goes live. So every new workflow and every change of one 
    approval is of the wording the person saw: show the user each scenario as `get_scenarios` gives it now, and
    approve only those names, on their word; one reworded since is refused.
 4. **Build the workflow** with the builders (`check_workflow_plan`, then `propose_workflow` or `write_workflow`).
+   Offline the plan check refuses what the installation would refuse to publish (a value read before anything sets
+   it, a connection's value no step reads, a detail a read's declared answer does not have) and warns of a value set
+   only on some ways; reached, the installation reads the drawing too (`installationSays`), and a proposed draft says
+   how many questions are open (`notReady`).
 5. **Run the scenarios and fix until they pass.** A run on the workflow's draft also runs a draft of its scenarios
    waiting beside and says how it changes the criteria (`criteria` in `get_scenarios` with `changeId` and in the run:
    what it adds, rewords and removes). Show the user that change. Only scenarios a person approved count: a run is
@@ -295,7 +310,16 @@ installation is reached (then the installation checks again when a draft is prop
   `connection_contract` (what routes rely on), `camel_components` and `camel_doc` (a component's address and options,
   an EIP, a language), then the description as an object shaped like connector.yaml and the routes as a list shaped
   like Camel's YAML DSL. `check_connection` until `ready`, then `write_connection` into a folder, or
-  `propose_connection` as a draft. Settings are named `{{key}}` and listed under configuration, never written in.
+  `propose_connection` as a draft. Every connection is put through a set of situations against a stand-in of its
+  system before it ships: the system refusing, finding nothing, not answering, answering something that cannot be
+  read, refusing the sign-in, a command repeated with the same key, and each refusal it names. Write its stand-in
+  (`standIn`, kept as stand-in.yaml beside connector.yaml) from the system's documentation, with made-up values only:
+  what the system answers each operation, what it answers the same change twice (`twice`; unsaid, it is taken to do
+  it again), where it takes a repeat key (`idempotency`), how it refuses a sign-in, and what it answers for each named
+  refusal. `check_connection` checks it and says in `contractSet` which situations will run and which stay unchecked
+  until the stand-in says what they need. A system that does not let the connection in (a wrong or withdrawn key) is
+  refused with `Refusal$NotLetIn` in words that send the person to the connection's settings: the caller is told the
+  settings need fixing, never "refused" or "try again later". The stand-in is not sent with a proposed draft yet. Settings are named `{{key}}` and listed under configuration, never written in.
   After it is applied, a person enters its settings and starts its program on the connection's page the first
   time; later changes of its files start a running program again by themselves (`program` in apply_change's answer).
   A connection that answers requests from outside (pages people open, webhooks another system calls) says
@@ -382,6 +406,8 @@ Fix every problem a check gives; do not work around one. A problem names where i
 - Approving an action that touches a real system (`decide_approval`), answering an agent's question (`answer_question`) and retrying a case act for real. Do them only when
   the user asks for that specific one.
 - Approving scenarios is refused to an access token: an agent suggests scenarios, a person approves them.
+- Marking a situation as one only a live run can show, or a question about how a workflow is drawn as intended, is
+  refused to an access token: a person with the right does it in the Control Center, saying why.
 - Applying a draft whose approved scenarios did not pass is refused, and applying it anyway (`despite`) is refused to
   an access token: a person with the right, whom the refusal names, decides that in the Control Center, with a reason.
   Fix the workflow instead.

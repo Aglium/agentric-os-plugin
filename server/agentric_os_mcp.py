@@ -348,10 +348,42 @@ def list_blocks(a):
 
 
 @tool("check_workflow",
-      "Check a process before proposing it: what is wrong and what is only a warning. Changes nothing.",
+      "Check a process before proposing it, as the installation reads its drawing: what refuses publishing (a step "
+      "that can never work, such as a value read before anything sets it, a connection's value no step reads, a "
+      "detail an answer does not have) and the rest as warnings, among them the questions about how it is drawn, "
+      "which hold a change of a workflow with approved scenarios back until the drawing changes or a person says they "
+      "are as intended. Changes nothing.",
       {"processKey": S, "bpmnXml": S}, ["processKey", "bpmnXml"])
 def check_workflow(a):
-    return call("POST", "/api/case-types/validate", {"processKey": a["processKey"], "bpmnXml": a["bpmnXml"]})
+    return checked_said(call("POST", "/api/case-types/validate", {"processKey": a["processKey"], "bpmnXml": a["bpmnXml"]}))
+
+
+def checked_said(problems):
+    """What the installation says of a drawing: what refuses publishing first, then the warnings, each at its step and in
+    its words. Anything else it answers is passed on as it is."""
+    if not isinstance(problems, list):
+        return problems
+
+    def one(p):
+        told = {"said": p.get("message")}
+        if p.get("elementId"):
+            told["step"] = p["elementId"]
+        return told
+
+    refused = [one(p) for p in problems if isinstance(p, dict) and p.get("error")]
+    warned = [one(p) for p in problems if isinstance(p, dict) and not p.get("error")]
+    said = {"ready": not refused}
+    said["said"] = (("Publishing it is refused: %d thing%s cannot work as drawn. Change the drawing." % (
+        len(refused), "" if len(refused) == 1 else "s")) if refused else "Nothing refuses publishing it.")
+    if warned:
+        said["said"] += (" %d warning%s, among them the questions about how it is drawn: once it is proposed, "
+                         "get_obligations (with the draft) says which hold it back and which are only shown."
+                         % (len(warned), "" if len(warned) == 1 else "s"))
+    if refused:
+        said["refusesPublishing"] = refused
+    if warned:
+        said["warnings"] = warned
+    return said
 
 
 @tool("list_rules", "Tables of rules (DMN decisions) workflows ask, including the policies that decide which actions "
@@ -994,11 +1026,12 @@ def get_change(a):
       "failed, and only a person with the right may do it (an access token never can). A change of a workflow whose "
       "scenarios nobody approved goes live with a warning that nothing checked it: tell the user (`tellTheUser`). "
       "Before applying, it reads what the workflows the draft changes are obliged to have checked: while situations "
-      "that hold a change back are not checked, nothing is applied and they are listed; offer the user to write "
-      "scenarios for them, and pass `uncheckedAgreed` only once the user, having seen them, still wants it live.",
+      "that hold a change back are not checked, or questions about how a workflow is drawn are open, nothing is applied "
+      "and they are listed; offer the user scenarios for the situations and a change of the drawing for the questions, "
+      "and pass `uncheckedAgreed` only once the user, having seen them, still wants it live.",
       {"id": S, "askAgain": B,
-       "uncheckedAgreed": dict(B, description="the user saw the situations not checked, as this tool listed them, and "
-                                              "still wants the draft applied"),
+       "uncheckedAgreed": dict(B, description="the user saw the situations not checked and the questions about how it is "
+                                              "drawn still open, as this tool listed them, and still wants the draft applied"),
        "despite": dict(S, description="only on the user's explicit word: why it is applied although its scenarios did "
                                       "not pass, in their words; kept in history")},
       ["id"], read_only=False, destructive=True)
@@ -1006,8 +1039,8 @@ def apply_change(a):
     workflows, unchecked, open_ones = draft_obligations(a["id"])
     if open_ones and not a.get("uncheckedAgreed"):
         return {"applied": "not applied: " + unchecked + " Tell the user, and apply it with uncheckedAgreed: true only "
-                           "if they still want it live once they saw what is not checked.",
-                "obligations": [obligations_said(w) for w in workflows if open_count(w)]}
+                           "if they still want it live once they saw what is not checked and the questions open.",
+                "obligations": [obligations_said(w) for w in workflows if holding_count(w)]}
     body = {"askAgain": bool(a.get("askAgain"))}
     if a.get("despite") is not None:
         if not str(a["despite"]).strip():
@@ -1488,6 +1521,9 @@ def obligations_said(w):
     by_agents = agents_own(o for o in open_rows if o.get("kind") in AGENTS_OWN)
     if by_agents:
         lead["notCheckedOfAgents"] = by_agents
+    asked = questions_said(w)
+    # what refuses publishing and the questions that hold a change back come with what is not checked
+    lead.update({k: asked.pop(k) for k in ("refusesPublishing", "questionsOpen") if k in asked})
     lead["checked"] = [brief(o) for o in rows if o.get("state") == "checked"]
     lead["onlyLive"] = [dict(brief(o), **{k: v for k, v in (o.get("liveOnly") or {}).items() if k in ("why", "by")})
                         for o in rows if o.get("state") == "only live"]
@@ -1499,6 +1535,7 @@ def obligations_said(w):
         lead["shownOnly"] = "%d more %s only shown and never hold%s a change back: %s" % (
             len(shown), "is" if len(shown) == 1 else "are", "s" if len(shown) == 1 else "",
             ", ".join("%s %d" % (k, n) for k, n in sorted(kinds.items(), key=lambda kn: (-kn[1], kn[0]))))
+    lead.update(asked)
     if w.get("findings"):
         lead["findings"] = w["findings"]
     gone = [g for g in w.get("marksGone") or [] if g]
@@ -1507,8 +1544,51 @@ def obligations_said(w):
             "“%s” was marked as one only a live run can show%s%s; the workflow no longer has it, so the mark is gone"
             % (g.get("said") or g.get("id"), ", because " + g["why"] if g.get("why") else "", " (%s)" % g["by"] if g.get("by") else "")
             if isinstance(g, dict) else str(g) for g in gone]
-    lead.update({k: v for k, v in w.items() if k not in lead and k not in ("obligations", "workflowName", "findings", "marksGone")})
+    lead.update({k: v for k, v in w.items() if k not in lead and k not in ("obligations", "workflowName", "findings",
+                                                                          "marksGone", "questions", "questionsGone")})
     return lead
+
+
+QUESTIONS_SHOWN = 10
+
+
+def questions_said(w):
+    """The questions about how a workflow is drawn, in the installation's words, what matters first: what refuses
+    publishing, the questions that hold a change back and are open, those a person said are as intended, what is only
+    shown (the first ten in words), and marks of questions no longer there."""
+    rows = [q for q in w.get("questions") or [] if isinstance(q, dict)]
+    said = {}
+
+    def brief(q):
+        told = {"id": q.get("id"), "said": q.get("said")}
+        if q.get("stepName") or q.get("step"):
+            told["step"] = q.get("stepName") or q.get("step")
+        if q.get("about"):
+            told["situations"] = q["about"]
+        return told
+
+    refused = [brief(q) for q in rows if q.get("effect") == "refused"]
+    if refused:
+        said["refusesPublishing"] = refused
+    held = [brief(q) for q in rows if q.get("effect") == "held" and q.get("state") == "open"]
+    if held:
+        said["questionsOpen"] = held
+    intended = [dict(brief(q), **{k: v for k, v in (q.get("intended") or {}).items() if k in ("why", "by")})
+                for q in rows if q.get("state") == "as intended"]
+    if intended:
+        said["questionsIntended"] = intended
+    shown = [q.get("said") for q in rows if q.get("effect") == "shown" and q.get("said")]
+    if shown:
+        said["questionsShown"] = shown[:QUESTIONS_SHOWN] + (
+            ["and %d more, only shown, never holding a change back" % (len(shown) - QUESTIONS_SHOWN)]
+            if len(shown) > QUESTIONS_SHOWN else [])
+    gone = [g for g in w.get("questionsGone") or [] if g]
+    if gone:
+        said["questionsGone"] = [
+            "“%s” was said to be as intended%s%s; the workflow no longer has that question, so the mark is gone"
+            % (g.get("said") or g.get("id"), ", because " + g["why"] if g.get("why") else "", " (%s)" % g["by"] if g.get("by") else "")
+            if isinstance(g, dict) else str(g) for g in gone]
+    return said
 
 
 # situations an agent, its helpers and its checker meet by what they read and do themselves, not drawn as steps
@@ -1575,28 +1655,62 @@ def open_count(w):
     return sum(1 for o in (w or {}).get("obligations") or [] if isinstance(o, dict) and o.get("state") == "not checked")
 
 
+def questions_open(w):
+    """How many questions about how a workflow is drawn hold a change back and nobody said are as intended."""
+    counts = w.get("counts") if isinstance(w, dict) and isinstance(w.get("counts"), dict) else {}
+    told = counts.get("questions") if isinstance(counts.get("questions"), dict) else {}
+    if isinstance(told.get("open"), int):
+        return told["open"]
+    return sum(1 for q in (w or {}).get("questions") or [] if isinstance(q, dict) and q.get("effect") == "held"
+               and q.get("state") == "open")
+
+
+def holding_count(w):
+    """What holds a change of a workflow back: situations not checked and questions open."""
+    return open_count(w) + questions_open(w)
+
+
 def unchecked_said(workflows):
-    """In plain words, how many situations that hold a change back are not checked, workflow by workflow, and what to
-    do: write scenarios for them; marking one only a live run can show is a person's."""
-    open_ones = [w for w in workflows if open_count(w)]
+    """In plain words, how many situations that hold a change back are not checked and how many questions about how
+    the workflow is drawn are open, workflow by workflow, and what to do: write scenarios for the situations, change
+    the drawing for the questions; marking a situation only live, or a question as intended, is a person's."""
+    open_ones = [w for w in workflows if holding_count(w)]
     if not open_ones:
         return None
-    parts = []
+    parts, situations, questions = [], False, False
     for w in open_ones:
         counts = w.get("counts") or {}
         holding = counts.get("holding")
-        parts.append("%d%s situation%s the workflow “%s” is obliged to have checked %s not checked by approved scenarios%s"
-                     % (open_count(w), " of the %d" % holding if isinstance(holding, int) else "",
-                        "" if open_count(w) == 1 and not isinstance(holding, int) else "s",
-                        w.get("workflowName") or w.get("workflow"), "is" if open_count(w) == 1 else "are",
-                        agents_own_said(w)))
+        name = w.get("workflowName") or w.get("workflow")
+        said = []
+        if open_count(w):
+            situations = True
+            said.append("%d%s situation%s the workflow “%s” is obliged to have checked %s not checked by approved "
+                        "scenarios%s" % (open_count(w), " of the %d" % holding if isinstance(holding, int) else "",
+                                         "" if open_count(w) == 1 and not isinstance(holding, int) else "s",
+                                         name, "is" if open_count(w) == 1 else "are", agents_own_said(w)))
+        if questions_open(w):
+            questions = True
+            first = next((q.get("said") for q in w.get("questions") or [] if isinstance(q, dict)
+                          and q.get("effect") == "held" and q.get("state") == "open" and q.get("said")), None)
+            said.append("%d question%s about how %s drawn %s open%s" % (
+                questions_open(w), "" if questions_open(w) == 1 else "s",
+                "it is" if open_count(w) else "the workflow “%s” is" % name, "is" if questions_open(w) == 1 else "are",
+                ", such as: " + first.rstrip(".") if first else ""))
+        parts.append(", and ".join(said))
     who = who_holds("applyDespite")
-    return ("Not ready to go live: %s. Only a live run would show what happens in them. Offer the user to write "
-            "scenarios that go through them (their ids under expect.covers; get_obligations lists them), run them and "
-            "have a person approve them. A situation only a live run can show is marked so by a person, never by an "
-            "access token: %s, in the Control Center, saying why."
-            % ("; ".join(parts), (who[0].upper() + who[1:]) if who else "somebody with the right “Applies changes "
-                                                                               "despite scenarios”"))
+    who = (who[0].upper() + who[1:]) if who else "Somebody with the right “Applies changes despite scenarios”"
+    said = ["Not ready to go live: %s." % "; ".join(parts)]
+    if situations:
+        said.append("Only a live run would show what happens in the situations not checked. Offer the user to write "
+                    "scenarios that go through them (their ids under expect.covers; get_obligations lists them), run "
+                    "them and have a person approve them. A situation only a live run can show is marked so by a "
+                    "person, never by an access token: %s, in the Control Center, saying why." % who)
+    if questions:
+        said.append("A question about how it is drawn is answered by changing the workflow so that it no longer arises "
+                    "(offer the user the change), or by a person saying it is as intended and why: %s, in the Control "
+                    "Center, never an access token. A scenario does not answer it." % who)
+    return " ".join(said)
 
 
 def draft_obligations(change_id):
@@ -1609,7 +1723,7 @@ def draft_obligations(change_id):
     workflows = [w for w in (answer or {}).get("workflows") or [] if isinstance(w, dict)] if isinstance(answer, dict) else []
     if isinstance(answer, dict) and answer.get("unknown") and not workflows:
         return [], str(answer["unknown"]), None
-    return workflows, unchecked_said(workflows), sum(open_count(w) for w in workflows)
+    return workflows, unchecked_said(workflows), sum(holding_count(w) for w in workflows)
 
 
 def with_obligations(draft):
@@ -1665,7 +1779,9 @@ def coverage_said(coverage, name=None):
         said = dict({"workflow": name}, **said)
     if coverage.get("openSaid"):
         said["notChecked"] = coverage["openSaid"]
-    said.update({k: v for k, v in coverage.items() if k not in ("said", "openSaid")})
+    if coverage.get("questionsOpenSaid"):
+        said["questionsOpen"] = coverage["questionsOpenSaid"]
+    said.update({k: v for k, v in coverage.items() if k not in ("said", "openSaid", "questionsOpenSaid")})
     return said
 
 
@@ -2030,6 +2146,10 @@ CONNECTION_ARGS = {
     "routes": {"type": "array", "items": {"type": "object"},
                "description": "its routes, shaped like Camel's YAML DSL: [{route: {id, from: {uri, parameters, "
                               "steps}}}]; left out for a connection whose program comes from elsewhere"},
+    "standIn": {"type": "object", "description": "how its system answers, shaped like stand-in.yaml (stand-in.schema.json), "
+                                                 "written from the system's documentation with made-up values: what it "
+                                                 "answers each operation, the same change twice, a refused sign-in and "
+                                                 "each refusal the description names"},
 }
 
 
@@ -2037,22 +2157,28 @@ CONNECTION_ARGS = {
       "Check a connection before anything is written or proposed: its description against the schema and against "
       "itself (what is promised, read back, cancelled), its routes against Camel's YAML DSL and catalog (every "
       "address and option), and both against the contract with the platform (a route for every operation, settings "
-      "named and never written in, refusals, events, no code). Says each problem with where it is; `ready` is true "
-      "when nothing stops it.", CONNECTION_ARGS, ["description"])
+      "named and never written in, refusals, events, no code), and its stand-in (stand-in.yaml) against its schema and "
+      "the description. Says each problem with where it is; `ready` is true when nothing stops it. `contractSet` says, "
+      "without running anything, which situations the connections' program will run on it against a stand-in of the "
+      "system (refusing, finding nothing, not answering, an answer that cannot be read, a refused sign-in, a command "
+      "repeated, each named refusal) and which stay unchecked until the stand-in says what they need.",
+      CONNECTION_ARGS, ["description"])
 def check_connection(a):
-    return schema_said(build_connection.check(SCHEMA, a["description"], a.get("routes")).answer())
+    report = build_connection.check(SCHEMA, a["description"], a.get("routes"), a.get("standIn"))
+    return schema_said(report.answer(contractSet=build_connection.contract_set(SCHEMA, a["description"], a.get("standIn"))
+                                     if isinstance(a["description"], dict) else None))
 
 
 @tool("write_connection",
-      "Write a connection's files into a folder of this computer, connector.yaml and routes/<name>.camel.yaml, once "
-      "check_connection finds nothing that stops it. Nothing is written while it has problems.",
+      "Write a connection's files into a folder of this computer, connector.yaml, routes/<name>.camel.yaml and, when "
+      "given, stand-in.yaml, once check_connection finds nothing that stops it. Nothing is written while it has problems.",
       dict(CONNECTION_ARGS, folder=dict(S, description="the folder of the connection on this computer")),
       ["folder", "description"], read_only=False)
 def write_connection(a):
-    report = build_connection.check(SCHEMA, a["description"], a.get("routes"))
+    report = build_connection.check(SCHEMA, a["description"], a.get("routes"), a.get("standIn"))
     if report.problems:
         return schema_said(report.answer(written=[], said="Nothing was written: fix the problems first."))
-    written = write_files(a["folder"], build_connection.files(a["description"], a.get("routes")))
+    written = write_files(a["folder"], build_connection.files(a["description"], a.get("routes"), a.get("standIn")))
     return schema_said(report.answer(written=written))
 
 
@@ -2063,7 +2189,7 @@ def write_connection(a):
       dict(CONNECTION_ARGS, note=dict(S, description="why, in words the person who applies it will read")),
       ["description", "note"], read_only=False)
 def propose_connection(a):
-    report = build_connection.check(SCHEMA, a["description"], a.get("routes"))
+    report = build_connection.check(SCHEMA, a["description"], a.get("routes"), a.get("standIn"))
     if report.problems:
         return schema_said(report.answer(said="Not proposed: fix the problems first."))
     written = build_connection.files(a["description"], a.get("routes"))
@@ -2074,7 +2200,11 @@ def propose_connection(a):
         payload["routes"] = routes
     draft = change(call("POST", "/api/changes", {"kind": "connection", "target": a["description"]["connector"],
                                                  "payload": payload, "note": a["note"]}))
-    return schema_said(report.answer(installationSays=looked, draft=draft))
+    more = {}
+    if a.get("standIn") is not None:
+        more["standIn"] = ("The stand-in is not sent with the draft: the installation does not take it yet. Keep it "
+                           "beside connector.yaml (write_connection), where a solution carries it.")
+    return schema_said(report.answer(installationSays=looked, draft=draft, **more))
 
 
 def claims_of(agent):
@@ -2094,6 +2224,7 @@ def known_here(solution=None, folder=None, connections=None):
         known["connections"] = {c["name"]: {o.get("name"): o.get("kind", "command") for o in (c.get("manifest") or {}).get("operations") or []}
                                 for c in connectors}
         known["refuses"] = {c["name"]: build_connection.refusals(c.get("manifest") or {}) for c in connectors}
+        known["operations"] = {c["name"]: build_connection.operations(c.get("manifest") or {}) for c in connectors}
         for c in connectors:
             for source in (c.get("manifest") or {}).get("eventSources") or []:
                 if source.get("operation"):
@@ -2118,6 +2249,7 @@ def known_here(solution=None, folder=None, connections=None):
             offered = {o.get("name"): o.get("kind", "command") for o in description.get("operations") or [] if isinstance(o, dict)}
             known.setdefault("connections", {})[description["connector"]] = offered
             known.setdefault("refuses", {})[description["connector"]] = build_connection.refusals(description)
+            known.setdefault("operations", {})[description["connector"]] = build_connection.operations(description)
     if isinstance(solution, dict):
         case_types = [c for c in solution.get("caseTypes") or [] if isinstance(c, dict) and c.get("key")]
         if known.get("workflows") is not None:
@@ -2176,7 +2308,20 @@ def workflow_parts(a):
       dict(BUILDING_CONTEXT, plan=PLAN), ["plan"])
 def check_workflow_plan(a):
     known = known_here(a.get("solution"), a.get("folder"), a.get("connections"))
-    return schema_said(build_workflow.check(SCHEMA, a["plan"], known).answer(checkedNames=sorted(known)))
+    report = build_workflow.check(SCHEMA, a["plan"], known)
+    more = {"checkedNames": sorted(known)}
+    if not report.problems and known:
+        # the installation reads the drawing too: what refuses publishing it and its questions about how it is drawn
+        try:
+            looked = checked_said(call("POST", "/api/case-types/validate", {
+                "processKey": a["plan"]["key"], "bpmnXml": build_workflow.bpmn(SCHEMA, a["plan"])}))
+            more["installationSays"] = looked
+            if isinstance(looked, dict) and looked.get("ready") is False:
+                more["ready"] = False
+        except Refused as refused:
+            more["installationSays"] = "The installation could not read the drawing: %s" % refused
+    answer = report.answer(**more)
+    return schema_said(answer)
 
 
 @tool("write_workflow",
@@ -2217,7 +2362,10 @@ def propose_workflow(a):
     if report.problems:
         return schema_said(report.answer(said="Not proposed: fix the problems first."))
     xml = build_workflow.bpmn(SCHEMA, a["plan"])
-    looked = call("POST", "/api/case-types/validate", {"processKey": a["plan"]["key"], "bpmnXml": xml})
+    looked = checked_said(call("POST", "/api/case-types/validate", {"processKey": a["plan"]["key"], "bpmnXml": xml}))
+    if isinstance(looked, dict) and looked.get("ready") is False:
+        return schema_said(report.answer(ready=False, installationSays=looked,
+                                         said="Not proposed: the installation refuses publishing it. Change the drawing."))
     payload = {"name": a["plan"]["name"], "processKey": a["plan"]["key"], "bpmnXml": xml}
     # a new workflow starts in Test run with the events it is given; one the installation has keeps Test run or Live,
     # and the events that open its cases, as they are unless they are given

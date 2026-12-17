@@ -31,6 +31,10 @@ KEY = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 WORKFLOW = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]*$")
 DEFAULT = re.compile(r"Default:\s*([A-Za-z_][A-Za-z0-9_]*)")
 ESTIMATE = ("byHandMinutes", "byHandRole", "brings", "forPeople")
+# a read asked about first, values.none(x) or values.any(x): the installation does not judge it
+GUARDED = re.compile(r"values\.(?:none|any)\(\s*([A-Za-z_][A-Za-z0-9_]*)")
+# a connection's value named in an expression or a text: connector.<connection>.<thing>
+NAMED_READ = re.compile(r"(?<![\w.])connector\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_]+)")
 # a refusal the connection names, caught by its own code (workflow.json, errorCodes.refusalWithReason)
 REFUSAL_WITH_REASON = re.compile(r"^(NOT_FOUND|REJECTED)_([A-Z][A-Z0-9_]*)$")
 
@@ -54,7 +58,8 @@ class Report:
 def check(schema, plan, known=None):
     """What is wrong with a plan. known: what the installation or the solution offers, to check names against:
     {"connections": {name: {operation: kind}}, "agents": set, "texts": set, "rules": set, "calculations": set,
-    "claims": {agent: [values it must give] or None when it gives none}, "workflows": set of the keys of published
+    "claims": {agent: [values it must give] or None when it gives none}, "operations": {name: {operation: its
+    declaration in the connection's description}}, "workflows": set of the keys of published
     workflows (and of the solution's), "processes": {workflow key: its processKey}, "calls": {workflow key: set of the
     workflows it runs}} (each left out when not known). A step runs a workflow by its key, which a solution may give
     apart from its processKey; a plan's key is its processKey."""
@@ -100,6 +105,8 @@ def check(schema, plan, known=None):
     if report.problems:
         return report
     _check_values(plan, by_id, blocks, workflow, report)
+    _check_other_system(by_id, known, report)
+    _check_details(by_id, blocks, known, report)
     _check_approval_ways(by_id, known, report)
     _check_claims(by_id, blocks, known, report)
     if not any(step.get("byHandMinutes") or _kind_of(step) == "run" for step in by_id.values()) and not plan.get("byHandMinutes"):
@@ -457,6 +464,18 @@ def _check_values(plan, by_id, blocks, workflow, report):
         for n in left:
             if n:
                 into[n].append((step_id, False))
+    # what may be set when a step begins: what any way into it sets
+    maybe = {s: set(known_at_start) for s in by_id}
+    grown = True
+    while grown:
+        grown = False
+        for step_id in by_id:
+            now = set(maybe[step_id])
+            for source, finished in into[step_id]:
+                now |= maybe[source] | (_sets(by_id[source], blocks) if finished else set())
+            if now != maybe[step_id]:
+                maybe[step_id] = now
+                grown = True
     surely = {s: set(every) for s in by_id}
     surely[plan["start"]] = set(known_at_start)
     changed = True
@@ -481,9 +500,10 @@ def _check_values(plan, by_id, blocks, workflow, report):
         if isinstance(step.get("timer"), dict):
             values.append(step["timer"].get("at"))
         values += _run_values(step)
-        used = set()
+        used, guarded = set(), set()
         for value in values:
             used |= _used(value)
+            guarded |= set(GUARDED.findall(value)) if isinstance(value, str) else set()
             # the engine's expression language joins no texts with += (nor any other assignment): it refuses the
             # whole workflow when it is published, so it is said here, at the step
             for expression in EXPRESSION.findall(value) if isinstance(value, str) else []:
@@ -494,10 +514,124 @@ def _check_values(plan, by_id, blocks, workflow, report):
         for name in sorted(used - JUEL_WORDS - HELPERS):
             if name in surely[step_id]:
                 continue
-            if name in every:
-                report.problem("steps[%s]" % step_id, "uses “%s” before it is worked out on every way here: on some way to this step no step has set it yet" % name)
-            else:
+            if name not in every:
                 report.problem("steps[%s]" % step_id, "uses “%s”, which no step of the workflow sets and a case does not start with" % name)
+            elif name in guarded:
+                # read only after asking whether it is there (values.none, values.any): not judged, as the installation
+                continue
+            elif name in maybe[step_id]:
+                report.warn("steps[%s]" % step_id, "uses “%s”, which is worked out on some ways to this step and not on "
+                            "others, so on those the step would stop the case. The installation holds a change of the "
+                            "workflow back on this question until the drawing changes or a person says it is as intended: "
+                            "set it on every way, or ask first whether it is there (values.none)" % name)
+            else:
+                report.problem("steps[%s]" % step_id, "uses “%s” before anything sets it: on no way to this step has a "
+                               "step worked it out yet, so the step would stop the case and the installation refuses the "
+                               "workflow. Work it out first, or take another way" % name)
+
+
+def entity_of(operation, declared=None):
+    """What a connection's operation reads, as connector.<connection>.<thing> names it: the operation's entity, or its
+    name without .get, the words joined (order.get → order, order.lines.get → orderLines)."""
+    if isinstance(declared, dict) and declared.get("entity"):
+        return declared["entity"]
+    name = operation[:-4] if operation.endswith(".get") and len(operation) > 4 else operation
+    word, upper = "", False
+    for c in name:
+        if not c.isalnum():
+            upper = bool(word)
+        else:
+            word += c.upper() if upper else c
+            upper = False
+    return word
+
+
+def _texts_of(step):
+    """Every text of a step that may name a value: its fields, what it works out, its conditions and timer."""
+    texts = [v for v in (step.get("fields") or {}).values() if isinstance(v, str)]
+    texts += [v for v in (step.get("set") or {}).values() if isinstance(v, str)] if isinstance(step.get("set"), dict) else []
+    texts += [w.get("when") for w in step.get("choose") or [] if isinstance(w, dict) and isinstance(w.get("when"), str)]
+    if isinstance(step.get("timer"), dict) and isinstance(step["timer"].get("at"), str):
+        texts.append(step["timer"]["at"])
+    return texts + [v for v in _run_values(step) if isinstance(v, str)]
+
+
+def _check_other_system(by_id, known, report):
+    """A connection's value (connector.<connection>.<thing>) put in where no step of the workflow reads that thing:
+    always empty, so the installation refuses the workflow."""
+    described = known.get("operations") or {}
+    read = set()
+    for step in by_id.values():
+        if step.get("block") != "callConnector":
+            continue
+        fields = step.get("fields") or {}
+        connection, operation = fields.get("connector"), fields.get("operation")
+        if not all(isinstance(v, str) and v and "${" not in v for v in (connection, operation)):
+            return  # a step that works out what it reads as the case goes may read anything
+        read.add("%s.%s" % (connection, entity_of(operation, (described.get(connection) or {}).get(operation))))
+    for step_id, step in by_id.items():
+        said = set()
+        for text in _texts_of(step):
+            for connection, thing in NAMED_READ.findall(text):
+                if "%s.%s" % (connection, thing) in read or (connection, thing) in said:
+                    continue
+                said.add((connection, thing))
+                report.problem("steps[%s]" % step_id, "puts in “%s” of the connection “%s”, and no step of this workflow "
+                               "reads it, so it is always empty and the installation refuses the workflow. Read it in a "
+                               "step first, or take the value from what the workflow does read" % (thing, connection))
+
+
+def _check_details(by_id, blocks, known, report):
+    """A detail of a value that no step setting it gives: every step that sets it reads an operation whose declared
+    answer has no such detail, so it is always empty and the installation refuses the workflow."""
+    described = known.get("operations")
+    if not described:
+        return
+    details, givers, any_detail = {}, {}, set()
+    for step in by_id.values():
+        for name in _sets(step, blocks):
+            has = _details_of(step, described, known)
+            if has is None:
+                any_detail.add(name)
+            else:
+                details.setdefault(name, set()).update(has)
+                givers.setdefault(name, []).append(step.get("name") or step["id"])
+    for name in any_detail:
+        details.pop(name, None)
+    if not details:
+        return
+    for step_id, step in by_id.items():
+        said = set()
+        for text in _texts_of(step):
+            for expression in EXPRESSION.findall(text) + ["{{workflow.%s}}" % p for p in PLACE_DETAIL.findall(text)]:
+                bare = STRINGS.sub("''", expression)
+                for name, detail in DETAIL.findall(bare):
+                    has = details.get(name)
+                    if has is None or detail in has or (name, detail) in said:
+                        continue
+                    said.add((name, detail))
+                    report.problem("steps[%s]" % step_id, "looks at “%s” of what %s gave as “%s”, and it has no such "
+                                   "detail, so it is always empty and the installation refuses the workflow. It has: %s"
+                                   % (detail, " and ".join("“%s”" % g for g in givers[name]), name, ", ".join(sorted(has))))
+
+
+DETAIL = re.compile(r"(?<![\w.'\"])([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)(?![\w(])")
+PLACE_DETAIL = re.compile(r"\{\{\s*workflow\.([A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*)")
+
+
+def _details_of(step, described, known):
+    """The details a step's result has: a read's declared answer; None when any may be there."""
+    if step.get("block") != "callConnector":
+        return None
+    fields = step.get("fields") or {}
+    connection, operation = fields.get("connector"), fields.get("operation")
+    if not all(isinstance(v, str) and v and "${" not in v for v in (connection, operation)):
+        return None
+    declared = (described.get(connection) or {}).get(operation)
+    if not isinstance(declared, dict) or declared.get("kind") != "read":
+        return None
+    result = declared.get("result")
+    return set(result) if isinstance(result, dict) and result else None
 
 
 def _check_approval_ways(by_id, known, report):

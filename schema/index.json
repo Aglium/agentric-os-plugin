@@ -1,7 +1,7 @@
 {
   "name": "agentric-os-schema",
   "version": "0.1.0",
-  "description": "What an Agentric OS installation is configured with, described once for the core, the plugin and anybody building a configuration: the blocks workflows are made of, the format of a solution, a calculation, a workflow's scenarios and a connection's description, the contract a connection's routes keep, and what the connections' program carries.",
+  "description": "What an Agentric OS installation is configured with, described once for the core, the plugin and anybody building a configuration: the blocks workflows are made of, the format of a solution, a calculation, a workflow's scenarios and a connection's description, the contract a connection's routes keep and the situations it is checked in against a stand-in of its system, and what the connections' program carries.",
   "files": {
     "blocks.json": "The blocks a workflow is built from: the BPMN element each lives on, its fields, how it can end",
     "workflow.json": "What a workflow may contain: elements, how fields are written, variables, value names, expression helpers, what the work is worth",
@@ -9,10 +9,13 @@
     "calculation.schema.json": "JSON Schema of a calculation file",
     "scenarios.schema.json": "JSON Schema of a workflow's scenarios: the situations it is tried on, what the systems, agents and people answer in each, and what the case has to come to",
     "obligations.json": "What a workflow is obliged to have checked by its scenarios: the kinds of obligation, the form of their ids, what goes through each, and which hold a change back",
+    "questions.json": "What is read in a workflow's drawing without running it: the kinds of finding, which refuse publishing, which are questions that hold a change back until the drawing changes or a person says they are as intended, and which are only shown",
     "rules.json": "A table of rules (DMN): how it is read, which cells the engine reads, and a policy that judges commands",
     "connector.schema.json": "JSON Schema of a connection's description, connector.yaml",
     "connection-kinds.json": "Kinds of connection (provides:) and what every connection of a kind offers and tells",
     "connector-contract.json": "What a connection's routes rely on and keep to",
+    "contract-set.json": "The situations every connection is put through against a stand-in of its system before it ships, what each must come to, the clean-words rule and the report",
+    "stand-in.schema.json": "JSON Schema of a connection's stand-in, stand-in.yaml: how its system answers, for the contract set",
     "runner.json": "The Camel version of the connections' program, what it has built in and what the image carries",
     "camel/index.json": "Apache Camel's own catalog for those components, EIPs, languages and data formats, and camel/yaml-dsl.schema.json, the JSON Schema of its YAML DSL (NOTICE)"
   }

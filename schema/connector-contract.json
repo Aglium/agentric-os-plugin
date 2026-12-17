@@ -15,7 +15,9 @@
   ],
   "failures": {
     "http": {
+      "401": "MISCONFIGURED",
       "404": "NOT_FOUND",
+      "407": "MISCONFIGURED",
       "429": "UNAVAILABLE",
       "5xx": "UNAVAILABLE",
       "other 4xx": "REJECTED"
@@ -24,7 +26,13 @@
     "refusals": {
       "NOT_FOUND": "com.aglium.agentricos.runner.Refusal$NotFound",
       "REJECTED": "com.aglium.agentricos.runner.Refusal$Rejected",
-      "UNAVAILABLE": "com.aglium.agentricos.runner.Refusal$Unavailable"
+      "UNAVAILABLE": "com.aglium.agentricos.runner.Refusal$Unavailable",
+      "MISCONFIGURED": "com.aglium.agentricos.runner.Refusal$NotLetIn"
+    },
+    "signIn": {
+      "refusal": "com.aglium.agentricos.runner.Refusal$NotLetIn",
+      "status": "MISCONFIGURED",
+      "rule": "A system that does not let the connection in with what it signs in with (a wrong or withdrawn key, an account locked out) is answered MISCONFIGURED, never REJECTED or UNAVAILABLE: waiting does not help and the workflow cannot fix it, an administrator fixes the connection's settings. A route that reads the system's answer itself throws Refusal$NotLetIn with words that send the person to the connection's settings, such as \"The booking system did not accept the API key; enter it again on the connection's page\"; the program answers MISCONFIGURED with those words. A route that lets HTTP failures through gets the same for a bare 401 or 407. 403 stays REJECTED, since many systems answer it for a record the account may not touch; a route whose system answers 403 for a refused sign-in throws Refusal$NotLetIn for it, and says so in its stand-in (stand-in.schema.json, signIn). Refusal$NotLetIn takes no reason."
     },
     "reason": {
       "header": "agentricos-reason",
@@ -37,12 +45,13 @@
     "NOT_FOUND": "what was asked for is not there",
     "REJECTED": "the system refused it; doing it again the same way will not help",
     "UNAVAILABLE": "the system could not be reached or was too slow; it may be tried again",
-    "MISCONFIGURED": "a setting is missing or wrong"
+    "MISCONFIGURED": "a setting is missing or wrong, or the system did not let the connection in with them; an administrator fixes the connection, waiting does not help"
   },
   "commands": {
     "idempotencyKey": "exchange property idempotencyKey",
     "rule": "A command called again with the same key has the effect of one: pass the key to the system, or look first"
   },
+  "checked": "Every connection is put through the situations of contract-set.json against a stand-in of its system (stand-in.schema.json) before it ships: the system refusing, finding nothing, not answering, answering something that cannot be read, refusing the sign-in, a command repeated with the same key, and each refusal the description names.",
   "events": {
     "pulled": {
       "arguments": {

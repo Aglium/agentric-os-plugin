@@ -1,0 +1,122 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aglium.com/agentric-os-schema/stand-in.schema.json",
+  "title": "A stand-in of a connection's system (stand-in.yaml)",
+  "description": "How a connection's system answers, written down so that the connection can be checked without it (contract-set.json). It lies beside connector.yaml and goes everywhere the connection goes. It says what the system answers when all is well, what it does with the same change twice, how it refuses a sign-in and how it refuses in each way the description names. The faults every system can have (a refusal, nothing found, no answer, an answer that cannot be read) need nothing here: the stand-in answers them by itself. Facts in it are read from the system's own documentation, like the routes', and named in the connector's Sources. It holds no secret and nothing of a customer: every value in it is made up.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "address": {
+      "description": "The settings the stand-in's own address goes into, such as orders.base-url, so that a route that builds its address from them reaches the stand-in. Unsaid, every setting whose key ends in url gets it. Whatever address a route names, every outside web request goes to the stand-in and nowhere else.",
+      "oneOf": [
+        {"type": "string", "pattern": "^\\S+$"},
+        {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^\\S+$"}}
+      ]
+    },
+    "settings": {
+      "type": "object",
+      "description": "Values the connection is checked with, by the setting's key, for a setting a route needs in a form of its own (an operator's address, a list of groups). Made up, never a real one. Every other setting gets a made-up value, and those values are what the clean-words rule looks for in what the connection says.",
+      "additionalProperties": {"type": ["string", "number", "boolean"]}
+    },
+    "signIn": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["refused"],
+      "description": "How the system refuses a sign-in. Unsaid, it answers 401 with no body.",
+      "properties": {
+        "refused": {"$ref": "#/$defs/answer"}
+      }
+    },
+    "idempotency": {
+      "description": "Where the system takes a key that makes a repeated change harmless: none, a header or a field of the request's body. Unsaid, none.",
+      "oneOf": [
+        {"const": "none"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["header"],
+          "properties": {"header": {"type": "string", "pattern": "^\\S+$", "description": "The name of the header, such as Idempotency-Key"}}
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["field"],
+          "properties": {"field": {"type": "string", "pattern": "^\\S+$", "description": "The name of a top-level field of the JSON body, such as requestId"}}
+        }
+      ]
+    },
+    "operations": {
+      "type": "object",
+      "description": "By the operation's name in connector.yaml: how the system answers it. An operation not named here is still put through the faults; the situations that need its answer are shown as not checked.",
+      "additionalProperties": {"$ref": "#/$defs/operation"}
+    },
+    "checkedBy": {
+      "type": "string",
+      "description": "For a connection whose system is not reached over the web (mail, git, a helper of the program that does the work): the test that checks it instead, such as tests/src/test/java/.../EmailRoutesTest.java. The report names it in place of the situations, which are shown as checked by that test."
+    }
+  },
+  "$defs": {
+    "operation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["answer"],
+      "properties": {
+        "arguments": {
+          "type": "object",
+          "description": "The arguments the operation is called with in every situation. Unsaid, each argument the description lists is given a made-up value."
+        },
+        "request": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "What the route is expected to send. The stand-in answers only a request that matches; one that does not is answered 404 and the report says what was sent instead.",
+          "properties": {
+            "method": {"type": "string", "enum": ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"]},
+            "path": {"type": "string", "pattern": "^/", "description": "The path, without the address and the query"},
+            "query": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Values the query has to have, by name; others may be there"}
+          }
+        },
+        "answer": {
+          "$ref": "#/$defs/answer",
+          "description": "What the system answers when all is well."
+        },
+        "twice": {
+          "$ref": "#/$defs/answer",
+          "description": "For a command: what the system answers the same change sent a second time, the way the route sends it. Unsaid, the system is taken to do the change again and answer as the first time, so the command is safe to repeat only if the route passes the key where the system takes it (idempotency) or looks first and does not send the change again. Say the same answer as answer when the system really takes the same change twice without harm, such as setting a value it already has."
+        },
+        "refuses": {
+          "type": "array",
+          "minItems": 1,
+          "description": "For each refusal the description names for this operation (refuses), what the system answers when it happens. A named refusal not given here is shown as not checked.",
+          "items": {"$ref": "#/$defs/refusal"}
+        }
+      }
+    },
+    "answer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status"],
+      "description": "One answer of the system: its HTTP status, its headers and its body, given whole or as a file beside the stand-in, never both.",
+      "properties": {
+        "status": {"type": "integer", "minimum": 100},
+        "headers": {"type": "object", "additionalProperties": {"type": "string"}},
+        "body": {"description": "JSON as the system sends it, or text"},
+        "bodyFile": {"type": "string", "pattern": "^[^/\\\\][^\\\\]*$", "description": "A file beside stand-in.yaml holding the body as it is sent, such as answers/order.json"}
+      },
+      "not": {"required": ["body", "bodyFile"]}
+    },
+    "refusal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reason", "status"],
+      "description": "What the system answers for one refusal the description names: the reason as the description names it, and the answer.",
+      "properties": {
+        "reason": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]*$"},
+        "status": {"type": "integer", "minimum": 100},
+        "headers": {"type": "object", "additionalProperties": {"type": "string"}},
+        "body": {"description": "JSON as the system sends it, or text"},
+        "bodyFile": {"type": "string", "pattern": "^[^/\\\\][^\\\\]*$"}
+      },
+      "not": {"required": ["body", "bodyFile"]}
+    }
+  }
+}

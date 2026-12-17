@@ -39,9 +39,12 @@ class Report:
         return result
 
 
-def check(schema, description, routes):
-    """What is wrong with a connection and what is worth knowing, as a report."""
+def check(schema, description, routes, stand_in=None):
+    """What is wrong with a connection and what is worth knowing, as a report. stand_in: its stand-in.yaml as an object,
+    when there is one."""
     report = Report()
+    if stand_in is not None and isinstance(description, dict):
+        _check_stand_in(schema, description, stand_in, report)
     if not isinstance(description, dict):
         report.problem("description", "has to be the description as an object, shaped like connector.yaml")
         return report
@@ -86,18 +89,118 @@ def refusals(description):
     return named
 
 
+def operations(description):
+    """The operations a description declares, {name: its declaration}."""
+    return {o["name"]: o for o in _named((description or {}).get("operations") or [] if isinstance(description, dict) else [])}
+
+
 def refusals_said(listed):
     """The refusals an operation names, in words: REJECTED_SIGNED_OUT (when the account was signed out), ..."""
     return ", ".join("%s_%s%s" % (r.get("status"), r.get("reason"), " (%s)" % r["when"] if r.get("when") else "")
                      for r in listed) or "none"
 
 
-def files(description, routes):
-    """The connection's files as text: connector.yaml and the routes."""
+def files(description, routes, stand_in=None):
+    """The connection's files as text: connector.yaml, the routes and, when there is one, stand-in.yaml."""
     written = {"connector.yaml": "# What this connection offers. Built with the agentric-os plugin.\n" + yaml_out.dump(description)}
     if routes is not None:
         written["routes/%s.camel.yaml" % description.get("connector")] = yaml_out.dump(routes)
+    if stand_in is not None:
+        written["stand-in.yaml"] = ("# How the system answers, for the contract set. Every value is made up: no secret, "
+                                    "nothing of a customer.\n" + yaml_out.dump(stand_in))
     return written
+
+
+# --- the stand-in and the contract set ---------------------------------------------------------------------------
+
+def _check_stand_in(schema, description, stand_in, report):
+    """A stand-in of the connection's system (stand-in.yaml): its format, and that it speaks of what the description
+    says: its operations, the refusals they name, the settings it lists."""
+    for where, what in schema_check.problems(schema.file("stand-in.schema.json"), stand_in):
+        report.problem("standIn" + ("." + where if where else ""), what)
+    if not isinstance(stand_in, dict):
+        return
+    declared = operations(description)
+    settings = set(description.get("configuration") or []) | set(description.get("optionalConfiguration") or [])
+    address = stand_in.get("address")
+    for key in [address] if isinstance(address, str) else address if isinstance(address, list) else []:
+        if key not in settings:
+            report.problem("standIn.address", "puts the stand-in's address into “%s”, which the description lists neither "
+                                              "under configuration nor under optionalConfiguration" % key)
+    for key in stand_in.get("settings") or {}:
+        if key not in settings:
+            report.warn("standIn.settings", "gives “%s”, which the description does not list, so no route reads it" % key)
+    named = refusals(description)
+    for name, answer in (stand_in.get("operations") or {}).items():
+        at = "standIn.operations[%s]" % name
+        if name not in declared:
+            report.problem(at, "is not an action the description offers: %s" % (", ".join(sorted(declared)) or "none"))
+            continue
+        if not isinstance(answer, dict):
+            continue
+        if answer.get("twice") is not None and declared[name].get("kind") == "read":
+            report.warn(at + ".twice", "“%s” only reads, so a repeat is never judged: twice says nothing for it" % name)
+        listed = {r.get("reason") for r in named.get(name) or []}
+        for given in answer.get("refuses") or []:
+            if isinstance(given, dict) and given.get("reason") not in listed:
+                report.problem(at + ".refuses", "answers the refusal “%s”, which the description does not name for “%s” "
+                                                "(it names: %s)" % (given.get("reason"), name,
+                                                                     ", ".join(sorted(r for r in listed if r)) or "none"))
+    if stand_in.get("checkedBy") and stand_in.get("operations"):
+        report.warn("standIn.checkedBy", "says a test checks the connection instead of the situations, so the answers it "
+                                         "gives the operations are not used")
+
+
+def contract_set(schema, description, stand_in=None):
+    """Which situations of the contract set (contract-set.json) the connections' program will run on this connection
+    against a stand-in of its system, and which will stay unchecked and why, worked out without running anything."""
+    contract = schema.file("contract-set.json")
+    situations = {s["key"]: s for s in contract["situations"]}
+    stand_in = stand_in if isinstance(stand_in, dict) else {}
+    if stand_in.get("checkedBy"):
+        return {"said": "Checked by the test %s instead of the situations against a stand-in." % stand_in["checkedBy"]}
+    answers = stand_in.get("operations") or {}
+    named = refusals(description)
+    by_operation, runs, unchecked = [], 0, 0
+    for name, declared in operations(description).items():
+        given = answers.get(name) if isinstance(answers.get(name), dict) else {}
+        will, left = [], []
+        for key in ("refuses", "notFound", "noAnswer", "unreadable", "signInRefused"):
+            will.append(situations[key]["said"])
+        if given.get("answer") is not None:
+            will.append(situations["answers"]["said"])
+        else:
+            left.append({"said": situations["answers"]["said"], "toDo": "say in the stand-in what the system answers "
+                                                                      "“%s” when all is well" % name})
+        if declared.get("kind") != "read":
+            if given.get("answer") is not None:
+                will.append(situations["repeated"]["said"])
+            else:
+                left.append({"said": situations["repeated"]["said"], "toDo": "say in the stand-in what the system answers "
+                                                                           "“%s”, and with twice what it answers the "
+                                                                           "same change a second time" % name})
+        answered = {r.get("reason") for r in given.get("refuses") or [] if isinstance(r, dict)}
+        for refusal in named.get(name) or []:
+            said = "%s: %s" % (situations["namedRefusal"]["said"], refusal.get("when") or refusal.get("reason"))
+            if refusal.get("reason") in answered:
+                will.append(said)
+            else:
+                left.append({"said": said, "toDo": "say in the stand-in, under refuses of “%s”, what the system answers "
+                                                   "for %s" % (name, refusal.get("reason"))})
+        runs += len(will)
+        unchecked += len(left)
+        entry = {"operation": declared.get("label") or name, "willRun": will}
+        if left:
+            entry["unchecked"] = left
+        by_operation.append(entry)
+    said = ("Not run yet: %d situation%s will be run against a stand-in of the system when the installation takes the "
+            "connection, and %d will stay unchecked until the stand-in says what they need." % (
+                runs, "" if runs == 1 else "s", unchecked) if unchecked else
+            "Not run yet: all %d situations will be run against a stand-in of the system when the installation takes "
+            "the connection." % runs)
+    if not stand_in:
+        said += " There is no stand-in (stand-in.yaml) yet: write one from the system's documentation."
+    return {"said": said, "operations": by_operation}
 
 
 # --- the description -------------------------------------------------------------------------------------------
@@ -388,6 +491,9 @@ def _a_reason(body, at, status, operation, named, report):
     if status == "UNAVAILABLE":
         report.warn(at, "gives the reason “%s” with UNAVAILABLE, which takes none: a system that does not answer gives "
                         "no reasons, so the caller gets UNAVAILABLE as it is" % reason)
+    elif status == "MISCONFIGURED":
+        report.warn(at, "gives the reason “%s” with a refused sign-in, which takes none: the caller is told the "
+                        "connection's settings need fixing, as it is" % reason)
     elif not any(r.get("status") == status and r.get("reason") == reason for r in listed):
         report.warn(at, "refuses “%s” with the reason “%s”, which the description does not name under %s, so the "
                         "connections' program drops it and the caller gets %s as it is. Name it under refuses of the "

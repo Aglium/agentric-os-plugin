@@ -237,6 +237,65 @@ class Connection(unittest.TestCase):
         self.assertIn("it names: REJECTED_SIGNED_OUT (the account was signed out of the shop)", warned)
         self.assertIn("gives the reason “DOWN” with UNAVAILABLE, which takes none", warned)
 
+    STAND_IN = {"address": "orders.base-url",
+                "operations": {"order.get": {"arguments": {"id": "A-1"},
+                                             "answer": {"status": 200, "body": {"id": "A-1", "state": "PAID", "amount": 12}}},
+                               "order.cancel": {"answer": {"status": 200, "body": {"id": "A-1", "state": "CANCELLED"}},
+                                                "twice": {"status": 409, "body": {"error": "already cancelled"}}}}}
+
+    def test_a_stand_in_is_checked_against_its_schema_and_the_description(self):
+        self.assertEqual([], build_connection.check(SCHEMA, DESCRIPTION, ROUTES, self.STAND_IN).problems)
+        written = build_connection.files(DESCRIPTION, ROUTES, self.STAND_IN)
+        self.assertIn("stand-in.yaml", written)
+        self.assertIn("already cancelled", written["stand-in.yaml"])
+        self.assertNotIn("stand-in.yaml", build_connection.files(DESCRIPTION, ROUTES))
+        wrong = copy.deepcopy(self.STAND_IN)
+        wrong["address"] = "orders.url"
+        wrong["operations"]["order.refund"] = {"answer": {"status": 200}}
+        wrong["operations"]["order.cancel"]["refuses"] = [{"reason": "SHIPPED", "status": 409}]
+        wrong["operations"]["order.get"]["answer"]["bodyFile"] = "answers/order.json"
+        wrong["operations"]["order.get"]["twice"] = {"status": 200}
+        report = build_connection.check(SCHEMA, DESCRIPTION, ROUTES, wrong)
+        said = " / ".join(p["where"] + ": " + p["what"] for p in report.problems)
+        self.assertIn("puts the stand-in's address into “orders.url”", said)
+        self.assertIn("standIn.operations[order.refund]: is not an action the description offers", said)
+        self.assertIn("answers the refusal “SHIPPED”, which the description does not name for “order.cancel”", said)
+        self.assertIn("standIn.operations.order.get.answer", said, "a body given whole and as a file is refused")
+        self.assertIn("only reads, so a repeat is never judged", " / ".join(w["what"] for w in report.warnings))
+
+    def test_which_situations_will_run_is_said_without_running_anything(self):
+        description = copy.deepcopy(DESCRIPTION)
+        description["operations"][1]["refuses"] = [
+            {"status": "REJECTED", "reason": "SHIPPED", "when": "the order has shipped"}]
+        told = build_connection.contract_set(SCHEMA, description)
+        self.assertIn("Not run yet: 10 situations will be run", told["said"])
+        self.assertIn("and 4 will stay unchecked", told["said"])
+        self.assertIn("There is no stand-in", told["said"])
+        cancel = told["operations"][1]
+        self.assertEqual("Cancel an order", cancel["operation"])
+        self.assertIn("The sign-in is refused", cancel["willRun"])
+        self.assertEqual(["All is well", "A command is repeated with the same idempotency key",
+                          "A refusal the connection names comes through: the order has shipped"],
+                         [u["said"] for u in cancel["unchecked"]])
+        stand_in = copy.deepcopy(self.STAND_IN)
+        stand_in["operations"]["order.cancel"]["refuses"] = [{"reason": "SHIPPED", "status": 409, "body": {"error": "shipped"}}]
+        told = build_connection.contract_set(SCHEMA, description, stand_in)
+        self.assertEqual("Not run yet: all 14 situations will be run against a stand-in of the system when the "
+                         "installation takes the connection.", told["said"])
+        self.assertIn("checked by the test", build_connection.contract_set(
+            SCHEMA, description, {"checkedBy": "tests/MailTest.java"})["said"].lower())
+
+    def test_a_refused_sign_in_is_a_refusal_of_its_own(self):
+        routes = copy.deepcopy(ROUTES)
+        routes[0]["route"]["from"]["steps"].append(
+            {"throwException": {"id": "orders.get.signed-out", "exceptionType": "com.aglium.agentricos.runner.Refusal$NotLetIn",
+                                "message": "The shop did not accept the API key; enter it again on the connection's page"}})
+        report = build_connection.check(SCHEMA, DESCRIPTION, routes)
+        self.assertEqual([], report.problems)
+        routes[0]["route"]["from"]["steps"][-1]["throwException"]["message"] = "SIGNED_OUT: enter the key again"
+        self.assertIn("gives the reason “SIGNED_OUT” with a refused sign-in, which takes none",
+                      " / ".join(w["what"] for w in build_connection.check(SCHEMA, DESCRIPTION, routes).warnings))
+
 CALCULATION = {
     "name": "What a company is worth",
     "lines": [
@@ -330,7 +389,36 @@ class Workflow(unittest.TestCase):
     def test_a_value_used_before_it_is_worked_out_on_every_way(self):
         plan = copy.deepcopy(PLAN)
         plan["steps"][3]["fields"]["text"] = "{{workflow.decision.summary}}"
-        self.assertIn("before it is worked out on every way", self.problems(plan))
+        report = build_workflow.check(SCHEMA, plan)
+        self.assertEqual([], report.problems, "set on some ways: a question the installation holds a change back on")
+        self.assertIn("uses “decision”, which is worked out on some ways to this step and not on others",
+                      " / ".join(w["what"] for w in report.warnings))
+        plan["steps"][3]["fields"]["text"] = "${values.none(decision) ? 'none' : decision.summary}"
+        self.assertNotIn("“decision”", " / ".join(w["what"] for w in build_workflow.check(SCHEMA, plan).warnings),
+                         "a read asked about first is not judged")
+        plan = copy.deepcopy(PLAN)
+        plan["steps"][0]["fields"]["arg.note"] = "${letter}"
+        self.assertIn("uses “letter” before anything sets it: on no way to this step", self.problems(plan))
+
+    def test_a_connections_value_no_step_reads_and_a_detail_the_answer_does_not_have_are_refused(self):
+        known = {"operations": {"orders": {"order.get": {"name": "order.get", "kind": "read",
+                                                        "result": {"id": None, "status": None, "total": None}}},
+                                "crm": {"customer.get": {"name": "customer.get", "kind": "read"}}}}
+        plan = copy.deepcopy(PLAN)
+        self.assertEqual("", self.problems(plan, known))
+        plan["steps"][3]["fields"]["text"] = "Thanks for {{connector.orders.order.id}}, {{connector.crm.customer.name}}"
+        said = self.problems(plan, known)
+        self.assertIn("puts in “customer” of the connection “crm”, and no step of this workflow reads it", said)
+        self.assertNotIn("“order” of the connection “orders”", said, "what a step reads may be put in")
+        plan = copy.deepcopy(PLAN)
+        plan["steps"][1]["choose"][0]["when"] = "${order.amount > 100}"
+        self.assertIn("looks at “amount” of what “Read the order” gave as “order”, and it has no such detail, so it is "
+                      "always empty and the installation refuses the workflow. It has: id, status, total",
+                      self.problems(plan, known))
+        self.assertEqual("", self.problems(plan), "without the description it cannot be told")
+        plan["steps"][1]["choose"][0]["when"] = "${order.total.intValue() > 100}"
+        self.assertEqual("", self.problems(plan, known), "a method of a detail is no detail")
+        self.assertEqual("orderLines", build_workflow.entity_of("order.lines.get"))
 
     def test_an_error_the_step_never_ends_with(self):
         plan = copy.deepcopy(PLAN)
@@ -481,7 +569,7 @@ class WorkflowThatRunsAnother(unittest.TestCase):
         self.assertIn("uses “notes”, which no step of the workflow sets", self.said(self.check(plan).problems))
         plan = copy.deepcopy(VALUING)
         plan["steps"][3]["fields"]["reason"] = "${valuation}"  # reached when the run did not finish
-        self.assertIn("uses “valuation” before it is worked out on every way", self.said(self.check(plan).problems))
+        self.assertIn("uses “valuation” before anything sets it", self.said(self.check(plan).problems))
 
     def test_a_workflow_that_is_not_published_itself_or_a_circle_is_refused(self):
         plan = copy.deepcopy(VALUING)
@@ -535,7 +623,8 @@ class WorkflowThatRunsAnother(unittest.TestCase):
         plan = copy.deepcopy(VALUING)
         plan["steps"][1]["onError"] = {"*": "report"}
         del plan["steps"][3]
-        self.assertIn("uses “valuation” before it is worked out on every way", self.said(self.check(plan).problems))
+        self.assertIn("uses “valuation”, which is worked out on some ways to this step and not on others",
+                      self.said(self.check(plan).warnings))
 
     def test_a_step_that_runs_itself_is_still_checked_for_what_it_hands_over(self):
         plan = copy.deepcopy(VALUING)

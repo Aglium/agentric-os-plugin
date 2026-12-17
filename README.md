@@ -118,7 +118,10 @@ case took, what it cost. It reads what a workflow is obliged to have checked, as
 (`get_obligations`), aims the scenarios at what is not checked yet (`expect.covers`), and says how much is left: a
 workflow or solution it proposes is not presented as ready, and a draft is not applied, while a situation that holds a
 change back is not checked, unless you still want it live after seeing them. Marking a situation as one only a live
-run can show is a person's decision in the Control Center, never the plugin's.
+run can show is a person's decision in the Control Center, never the plugin's. The installation also reads a
+workflow's drawing without running it and asks questions about how it is drawn (a refusal that goes on as if the
+system had answered, a value never used, a missing answer quietly replaced): the agent shows them and offers the
+change that answers each; they hold a change back the same way, and only a person may say one is as intended.
 It says what a run should cost before starting it, and starts one that costs money, or whose cost nobody can tell,
 only once you agree; a run goes on in the background, and the agent follows it or stops it (`stop_scenario_run`).
 Scenarios the agent writes are suggestions: only those a person approved hold a change back, and the agent never
@@ -141,8 +144,9 @@ offer, try it on recent events without sending anything, and say how long it too
 
 It builds configurations without the platform's code: connections (their description and their routes on Apache
 Camel, including pages and webhooks a connection serves at `/connections/<name>/` of the installation's address, files
-it gives a case, what a paid call cost, and the ways an action may be refused that a workflow should tell apart, each
-with a reason and when it happens), workflows made of the platform's blocks (a step may handle each refusal its
+it gives a case, what a paid call cost, the ways an action may be refused that a workflow should tell apart, each
+with a reason and when it happens, and a stand-in of its system that the situations every connection is checked in
+are run against: the plugin says which will run and which stay unchecked), workflows made of the platform's blocks (a step may handle each refusal its
 operation names apart, by its reason; a step of one may run another
 published workflow inside the same case, chosen by its key or by what an earlier step decided, with the values it hands
 over and takes back; when the workflow run concludes or escalates, the whole case ends so, and what it earns counts for the case), tables of rules, calculations written line by line (lines of words, such as a company's name, among them), a workflow's scenarios, and whole solutions. Each is checked before anything is written or

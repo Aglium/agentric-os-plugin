@@ -1,0 +1,118 @@
+{
+  "description": "What the installation reads in a workflow's drawing without running it: a step that can never work, and questions about how it is drawn. They are worked out from what is published or drafted (the drawing and those of the workflows it runs, the tables of rules it asks, its approval rules, the agents' profiles and what connections declare), and said at the step in words. A finding that is certain refuses publishing, like any error of a drawing. A question that holds is open until the drawing changes so that it no longer arises, or a person who may make changes live despite scenarios says it is as intended, and why; an access token never may. While one is open, a change of a workflow with approved scenarios, publishing it and switching it from a test run to live are held back exactly as an obligation not checked holds them, and that person may let one through anyway, saying why. A scenario that goes through the situation a question is about does not answer the question: a scenario may expect the wrong thing. A question that is only shown never holds anything. A workflow with no approved scenarios is not held, and is told how many questions are open; shipped solutions and configuration archives install with their questions shown.",
+  "id": {
+    "form": "<workflow>/<element>/question:<kind>[:<detail>]",
+    "workflow": "The key of the workflow the element is drawn in, as for obligations (obligations.json).",
+    "element": "The id of the element in the drawing the question is about; the workflow's key for a question about the workflow as a whole. A question whose element is gone is gone, with its mark.",
+    "pattern": "^[^/\\s]+/[^/\\s]+/question:[A-Za-z]+(:\\S+)?$"
+  },
+  "effects": {
+    "refused": "Certain: the step can never work as drawn, so publishing is refused, like any error of the drawing.",
+    "held": "A question about how the workflow is drawn: open until the drawing changes or a person marks it as intended, and while open it holds a change back as an obligation not checked does.",
+    "shown": "Said, never held: money the platform shows, or something a workflow cannot yet say otherwise."
+  },
+  "kinds": [
+    {
+      "kind": "readBeforeSet",
+      "detail": "the name of the value",
+      "reads": "Every way through the drawing from its start, with the values a workflow that runs it hands it (flowable:in). A connection's answer and a calculation's result count as set only on the step's normal way out, never on a way out for an error; a value set to values.nothing() counts as not set. A read guarded by values.none or values.any of the same value is not judged.",
+      "effect": "refused when no way sets the value before the step reads it, held when some ways do and others do not",
+      "said": "“Take the claim” uses what “Read the claim” found, but on the way from “The claim is gone?” nothing has read it, so the step would stop the case. Read it first, or take another way."
+    },
+    {
+      "kind": "refusedNotCaught",
+      "reads": "A step that asks a connected system (callConnector) with no way out for some of the refusals it may give (not found, refused, and for an action not confirmed done).",
+      "effect": "held",
+      "attachesTo": ["refused"],
+      "said": "If the system refuses “Return the claim to the queue”, nothing in the workflow catches it and the case stops."
+    },
+    {
+      "kind": "refusalGoesOn",
+      "detail": "the error code caught",
+      "reads": "A way out for an error of a step that asks a connected system which leads to where the step's own way on leads, with nothing in between.",
+      "effect": "held",
+      "attachesTo": ["caught"],
+      "said": "If the orchestrator refuses “Return the claim to the queue”, the case goes on to “Say the flight is confirmed”, exactly as if the claim had gone back."
+    },
+    {
+      "kind": "unansweredStops",
+      "reads": "A step whose refusals are caught and lead on, while the system not answering at it is tried again and then stops the case.",
+      "effect": "shown",
+      "needs": "A way to catch the system not answering, which a workflow cannot draw yet; until then it is shown, not held.",
+      "attachesTo": ["unavailable"],
+      "said": "When Damodaran refuses “Read the country's risk premium”, the valuation goes on without it. When Damodaran does not answer at all, the case stops instead."
+    },
+    {
+      "kind": "oneCatchForNamed",
+      "detail": "the reason the connection names",
+      "reads": "A way out for every refusal of a status, or for any error, at a step whose operation names refusals of that status apart (refuses in its connection's description).",
+      "effect": "held",
+      "attachesTo": ["caught"],
+      "said": "“Take the claim” sends every refusal to “Somebody took it meanwhile”, including “the account was not let in”, which the connection names apart."
+    },
+    {
+      "kind": "unlimitedWait",
+      "reads": "A step that waits for an event or a person with no time limit drawn on it (held: a timer can be drawn), and every place a case waits for a person that a workflow cannot limit yet: an action the approval rules may hold with no approval step drawn, an agent's action they may hold, a handover (escalate), an agent's unusual situation with no way of its own, an agent handling the case reaching its limit, a calculation stopping with nothing to catch it (shown).",
+      "effect": "held where a time limit can be drawn, shown where it cannot",
+      "attachesTo": ["never", "approval", "agentAction", "agent", "limit", "stopped"],
+      "said": "Nothing limits how long the approval of “correct the flight” by the agent of “Find and confirm the flight” may wait: a case can hold the claim for ever."
+    },
+    {
+      "kind": "otherSystem",
+      "detail": "the connection and the thing, as connection.thing",
+      "reads": "connector.<connection>.<thing> named in any expression of the workflow, or in a text it writes, where no step of the workflow reads that thing of that connection.",
+      "effect": "refused",
+      "said": "“Write the reply” puts in “reservation” of the connection “crm”, and no step of this workflow reads it, so it is always empty."
+    },
+    {
+      "kind": "noSuchDetail",
+      "detail": "the value and its detail, as value.detail",
+      "reads": "<result>.<detail> where every step that sets <result> asks an operation whose declared result has no such detail, or a table of rules that gives no such output.",
+      "effect": "refused",
+      "said": "“Still waiting?” looks at “status” of what “Read the claim” found, and the orchestrator's answer has no such detail. It has: state, reason, holder."
+    },
+    {
+      "kind": "unused",
+      "detail": "the name of the value, or value.output for an output of a table of rules",
+      "reads": "What a step that asks a connected system, a table of rules (each of its outputs), a calculation or an expression works out, which no expression, text, table of rules, workflow it runs or workflow that runs it reads.",
+      "effect": "held",
+      "said": "The rules “How a valuation is chosen” also say why (“methodWhy”), and no step uses it."
+    },
+    {
+      "kind": "quietlyReplaced",
+      "detail": "the name of the value replaced",
+      "reads": "An expression values.none(X) ? <a fixed number> : X, where X is what a connected system or an agent gave.",
+      "effect": "held",
+      "said": "At “Work out the valuation”, when the country's risk premium is missing, 0 is used and nothing in the workflow says so."
+    },
+    {
+      "kind": "givingUpGoesOn",
+      "detail": "the outcome whose way giving up takes",
+      "reads": "A step that asks an agent (runAgent) with no way out for its unusual situation, where its giving up (the outcome ESCALATE, its claims empty) takes the same way as one of the outcomes it may answer.",
+      "effect": "held",
+      "attachesTo": ["agent"],
+      "said": "If the agent “Find the statements” gives up, the case takes the way of “not an annual report”."
+    },
+    {
+      "kind": "checkerAfterActions",
+      "reads": "A step where an agent handles the case with a checker, while the agent or its helpers may take actions: the checker looks only once the agent says it is done.",
+      "effect": "held",
+      "said": "The checker of “Find and confirm the flight” looks only once the agent says it is done, after its corrections were approved and went out."
+    },
+    {
+      "kind": "mostSpend",
+      "reads": "What the agents a workflow asks may spend at most (each profile's and each step's limit, its helpers included), added up, against any limit on the case as a whole.",
+      "effect": "shown",
+      "said": "One case can spend up to $117.50 on AI, and nothing limits the case as a whole."
+    },
+    {
+      "kind": "unissuable",
+      "detail": "the connection and operation, as connection.operation",
+      "reads": "A row of the approval rules that names an action no step and no agent of the workflow may take.",
+      "effect": "shown",
+      "said": "Row 3 of the approval rules “When people approve” judges “crm.refund”, which nothing in this workflow does."
+    }
+  ],
+  "intended": "A person who may make changes live despite scenarios says a question is as intended, and why: POST /api/case-types/{key}/questions/intended, with several questions and one reason at once if they like. The history keeps it as its own kind of change. An access token is refused. A question marked as intended is counted apart, never as answered by a scenario; a question that is gone loses its mark.",
+  "notAnsweredBy": "A scenario. A scenario that goes through the situation a question is attached to covers that obligation, and the question stays open until the drawing changes or a person marks it."
+}

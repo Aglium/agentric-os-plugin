@@ -1,0 +1,141 @@
+{
+  "description": "The situations every connection is put through before it ships, against a stand-in of its system, and what each must come to. Each checks a promise of connector-contract.json; none adds one. The connections' program runs them (command); the connections' and the configurations' checks, the core when a connection is entered, and the plugin read the same list and the same report.",
+  "command": {
+    "run": "java -jar <runner jar> contract <connection folder> [--report <file>]",
+    "folder": "The folder with connector.yaml, its routes and, when there is one, stand-in.yaml (stand-in.schema.json)",
+    "report": "Written as words to the output and, with --report, as JSON in the shape of report below",
+    "exit": {
+      "0": "every situation that was run passed; some may be unchecked",
+      "1": "a situation failed",
+      "2": "the connection could not be checked at all: a file missing or unreadable, a stand-in the schema refuses, routes that do not start"
+    }
+  },
+  "standIn": {
+    "file": "stand-in.yaml",
+    "schema": "stand-in.schema.json",
+    "rule": "The program starts the stand-in inside itself and sends every outside web request of the routes to it, whatever address a route names; nothing reaches any other system, and the broker and the core are not needed. Settings come from the stand-in's settings; the ones it names as address, or else every setting whose key ends in url, get the stand-in's address; every other setting gets a made-up value. Each operation is called with the stand-in's arguments for it, or else with a made-up value for each argument the description lists, as the core calls it: arguments as JSON, a command with an idempotency key.",
+    "timeLimitSeconds": 3,
+    "timeLimit": "Each call is given this long, in place of the usual 15 seconds, so that a system that does not answer is found quickly."
+  },
+  "outcomes": {
+    "passed": "came to what the situation asks",
+    "failed": "came to something else; the report says what came back and what to do",
+    "unchecked": "could not be run: the stand-in does not say what the situation needs, or the call never reached the system over the web; the report says what to add"
+  },
+  "situations": [
+    {
+      "key": "answers",
+      "said": "All is well",
+      "of": "every operation",
+      "needsStandIn": "the operation's answer",
+      "standIn": [{"key": "answer", "does": "answers the operation's answer from the stand-in"}],
+      "expect": {"status": ["OK"]},
+      "passes": "The answer has every detail the description's result promises, and holds to its kinds (a number is a number, a yesno is true or false, a date reads as a date) and its values (a detail with values is one of them)."
+    },
+    {
+      "key": "refuses",
+      "said": "The system refuses",
+      "of": "every operation",
+      "needsStandIn": null,
+      "standIn": [
+        {"key": "status-400", "does": "answers 400 with a body of words", "answer": {"status": 400, "body": {"message": "The request cannot be taken"}}},
+        {"key": "status-422", "does": "answers 422 with a body of words", "answer": {"status": 422, "body": {"message": "The values do not fit"}}}
+      ],
+      "expect": {"status": ["REJECTED"], "reason": "none, or one the operation names under REJECTED"},
+      "passes": "REJECTED, in clean words."
+    },
+    {
+      "key": "notFound",
+      "said": "It can't find what was asked",
+      "of": "every operation",
+      "needsStandIn": null,
+      "standIn": [{"key": "status-404", "does": "answers 404", "answer": {"status": 404, "body": {"message": "Not found"}}}],
+      "expect": {"status": ["NOT_FOUND"], "commandStatus": ["NOT_FOUND", "REJECTED"], "reason": "none, or one the operation names under that status"},
+      "passes": "NOT_FOUND for a read; NOT_FOUND or REJECTED for a command; in clean words."
+    },
+    {
+      "key": "noAnswer",
+      "said": "It doesn't answer",
+      "of": "every operation",
+      "needsStandIn": null,
+      "standIn": [
+        {"key": "late", "does": "holds its answer past the time the call is given"},
+        {"key": "closed", "does": "closes the connection without answering"},
+        {"key": "status-503", "does": "answers 503", "answer": {"status": 503, "body": "Service Unavailable"}}
+      ],
+      "expect": {"status": ["UNAVAILABLE"], "reason": "none"},
+      "passes": "UNAVAILABLE within the time limit, with no reason, in clean words."
+    },
+    {
+      "key": "unreadable",
+      "said": "It answers something that cannot be read",
+      "of": "every operation",
+      "needsStandIn": null,
+      "standIn": [
+        {"key": "html-page", "does": "answers 200 with an HTML page, as a sign-in page of a proxy in front of the system does", "answer": {"status": 200, "headers": {"Content-Type": "text/html"}, "body": "<!DOCTYPE html><html><head><title>Sign in</title></head><body><form><input name=\"user\"></form></body></html>"}},
+        {"key": "cut-off", "does": "answers 200 with JSON cut off half-way", "answer": {"status": 200, "headers": {"Content-Type": "application/json"}, "body": "{\"id\": \"A-1\", \"items\": [{\"name\": \"fir"}},
+        {"key": "gateway-page", "does": "answers 502 with a gateway's HTML page", "answer": {"status": 502, "headers": {"Content-Type": "text/html"}, "body": "<html><head><title>502 Bad Gateway</title></head><body><center><h1>502 Bad Gateway</h1></center></body></html>"}}
+      ],
+      "expect": {"status": ["UNAVAILABLE"], "reason": "none"},
+      "passes": "Never OK, also for an operation that promises no result: a sign-in page of a proxy means the call never reached the system. UNAVAILABLE, in clean words that say the system answered something that cannot be read."
+    },
+    {
+      "key": "signInRefused",
+      "said": "The sign-in is refused",
+      "of": "every operation",
+      "needsStandIn": null,
+      "standIn": [{"key": "sign-in", "does": "answers the stand-in's signIn.refused, or else 401 with no body", "answer": {"status": 401}}],
+      "expect": {"status": ["MISCONFIGURED"], "reason": "none"},
+      "passes": "MISCONFIGURED (connector-contract.json, failures.signIn), in clean words."
+    },
+    {
+      "key": "repeated",
+      "said": "A command is repeated with the same idempotency key",
+      "of": "every command (an operation that is not kind: read)",
+      "needsStandIn": "the operation's answer",
+      "standIn": [{"key": "twice", "does": "answers the first call with the operation's answer and the same change sent again with its twice (or else as the first time, the change done again); a change sent again is a request of the same method and path as the first that is not GET or HEAD"}],
+      "expect": {"status": ["OK"]},
+      "passes": "The repeat answers OK, and the system was not changed twice: the change was not sent again; or it was sent again with the call's key where the stand-in's idempotency says the system takes one; or the stand-in's twice says the system takes the same change twice without harm (twice the same as answer)."
+    },
+    {
+      "key": "namedRefusal",
+      "said": "A refusal the connection names comes through",
+      "of": "every refusal an operation names (connector.schema.json, refuses)",
+      "needsStandIn": "the refusal's answer in the operation's refuses",
+      "standIn": [{"key": "<REASON>", "does": "answers the stand-in's answer for that reason"}],
+      "expect": {"status": ["the refusal's status"], "reason": "the refusal's reason"},
+      "passes": "The status and agentricos-reason the description names, and clean words without the reason's key."
+    }
+  ],
+  "cleanWords": {
+    "rule": "What a refusal says reaches a person as it is, so it says what happened in words and nothing else. Every situation that ends in a refusal is judged by this as well as by its status.",
+    "never": [
+      {"key": "empty", "said": "no words at all"},
+      {"key": "setting", "said": "the value of a setting (the made-up ones are searched for)"},
+      {"key": "javaName", "said": "the name of a Java class or exception", "pattern": "\\b(java|javax|com|org|net|io)\\.[a-z0-9_]+\\.[A-Za-z0-9_.$]+|[A-Z][A-Za-z0-9]*(Exception|Error)\\b"},
+      {"key": "markup", "said": "an HTML or XML tag", "pattern": "<\\s*/?\\s*[A-Za-z!][^>]*>"},
+      {"key": "rawJson", "said": "a JSON object or list as the system sent it", "pattern": "\\{\\s*\"|\\[\\s*\\{"},
+      {"key": "reasonKey", "said": "the key of a named refusal at its start", "pattern": "^[A-Z][A-Z0-9_]*:\\s"}
+    ]
+  },
+  "report": {
+    "connector": "the connection's key",
+    "runner": "the version of the program that ran it",
+    "standIn": "true when stand-in.yaml was there",
+    "checkedBy": "the stand-in's checkedBy, when it has one",
+    "outcome": "passed | failed | unchecked: failed when a situation failed, unchecked when none failed and one is unchecked",
+    "results": [
+      {
+        "operation": "the operation's name",
+        "situation": "the situation's key",
+        "variant": "the stand-in's key within it (status-400, late, html-page...), or the reason",
+        "outcome": "passed | failed | unchecked",
+        "status": "the status that came back",
+        "reason": "the reason that came back, if any",
+        "words": "the words that came back",
+        "wrong": ["the keys of the clean-words rule broken, or what else is wrong, in words"],
+        "toDo": "what to do, in words, when it did not pass"
+      }
+    ]
+  }
+}
