@@ -525,9 +525,9 @@ class Scenarios(unittest.TestCase):
 
 OBLIGATIONS = {
     "workflow": "orderThanks", "workflowName": "Thank a customer", "version": "v4",
-    "said": "6 of the 8 situations it is obliged to have checked are not checked, such as: the order is gone",
-    "counts": {"total": 10, "holding": 8, "checked": 1, "liveOnly": 1, "open": 6, "shown": 2, "verified": False,
-               "said": "6 of the 8 situations it is obliged to have checked are not checked"},
+    "said": "7 of the 9 situations it is obliged to have checked are not checked, such as: the order is gone",
+    "counts": {"total": 11, "holding": 9, "checked": 1, "liveOnly": 1, "open": 7, "shown": 2, "verified": False,
+               "said": "7 of the 9 situations it is obliged to have checked are not checked"},
     "obligations": [
         {"id": "orderThanks/read/refused", "step": "read", "stepName": "Read the order", "kind": "refused",
          "said": "the order is gone", "holds": True, "state": "not checked"},
@@ -537,12 +537,15 @@ OBLIGATIONS = {
         {"id": "orderThanks/read/unavailable", "step": "read", "kind": "unavailable", "said": "the shop is down",
          "holds": True, "state": "only live", "liveOnly": {"why": "only the real shop goes down", "by": "Ann Lee"}},
         {"id": "orderThanks/big/rules:row1", "kind": "rules", "said": "row 1", "holds": False, "state": "shown"},
-        {"id": "orderThanks/ask/agentRead:orders.order.get:unavailable", "step": "ask", "stepName": "Ask what to add",
+        {"id": "orderThanks/ask/agentRead:helper:orders.order.get:unavailable", "step": "ask", "stepName": "Ask what to add",
          "kind": "agentRead", "said": "the shop does not answer the agent", "holds": True, "state": "not checked"},
-        {"id": "orderThanks/ask/agentRead:orders.order.get:refused", "step": "ask", "stepName": "Ask what to add",
+        {"id": "orderThanks/ask/agentRead:helper:orders.order.get:refused", "step": "ask", "stepName": "Ask what to add",
          "kind": "agentRead", "said": "the shop refuses the agent", "holds": True, "state": "not checked"},
         {"id": "orderThanks/ask/agentAction:orders.order.cancel:declined", "step": "ask", "stepName": "Ask what to add",
          "kind": "agentAction", "said": "a cancel the agent asks is declined", "holds": True, "state": "not checked"},
+        {"id": "orderThanks/ask/agentRead:checker:orders.customer.get:refused", "step": "ask", "kind": "agentRead",
+         "agent": "checker", "operation": "orders.customer.get", "said": "the shop refuses the checker", "holds": True,
+         "state": "not checked"},
         {"id": "orderThanks/sum/stopped:NOT_BALANCED", "step": "sum", "kind": "stopped", "said": "the sums do not balance",
          "holds": True, "state": "not checked"},
         {"id": "orderThanks/big/rules:row2", "kind": "rules", "said": "row 2", "holds": False, "state": "shown"}],
@@ -583,16 +586,21 @@ class Obligations(unittest.TestCase):
         with self.installation(rights=rights):
             said = server.get_obligations({"workflow": "orderThanks"})
         self.assertEqual(list(said)[:4], ["notReady", "workflow", "said", "notChecked"])
-        self.assertIn("6 of the 8 situations the workflow “Thank a customer” is obliged to have checked are not checked", said["notReady"])
+        self.assertIn("7 of the 9 situations the workflow “Thank a customer” is obliged to have checked are not checked", said["notReady"])
         self.assertIn("Ann Lee, in the Control Center, saying why", said["notReady"])
         self.assertIn("never by an access token", said["notReady"])
         self.assertEqual(said["said"], OBLIGATIONS["said"], "in the installation's own words")
-        self.assertIn("(3 of them what an agent reads or does by itself)", said["notReady"])
+        self.assertIn("(of them, 3 what 2 agents read by themselves, once for each agent and read; 1 what an agent does "
+                      "by itself at a step)", said["notReady"])
         self.assertEqual([o["id"] for o in said["notChecked"]], ["orderThanks/read/refused", "orderThanks/approve/approval:declined",
                                                                  "orderThanks/sum/stopped:NOT_BALANCED"])
         self.assertEqual(said["notCheckedOfAgents"], [
-            {"step": "Ask what to add", "situations": 3,
-             "reads": ["orderThanks/ask/agentRead:orders.order.get:unavailable", "orderThanks/ask/agentRead:orders.order.get:refused"],
+            {"agent": "helper", "said": "what the agent “helper” reads by itself, at any step that asks it", "situations": 2,
+             "reads": {"orders.order.get": ["orderThanks/ask/agentRead:helper:orders.order.get:unavailable",
+                                            "orderThanks/ask/agentRead:helper:orders.order.get:refused"]}},
+            {"agent": "checker", "said": "what the agent “checker” reads by itself, at any step that asks it", "situations": 1,
+             "reads": {"orders.customer.get": ["orderThanks/ask/agentRead:checker:orders.customer.get:refused"]}},
+            {"step": "Ask what to add", "said": "what an agent does by itself at “Ask what to add”", "situations": 1,
              "actions": ["orderThanks/ask/agentAction:orders.order.cancel:declined"]}])
         self.assertEqual(said["marksGone"], ["“the old ending” was marked as one only a live run can show, because only "
                                              "the real post office returns it (Ann Lee); the workflow no longer has it, "
@@ -617,14 +625,14 @@ class Obligations(unittest.TestCase):
         with self.installation(applied=applied):
             said = server.apply_change({"id": "c1"})
         self.assertEqual(self.posted, [], "nothing is applied")
-        self.assertTrue(said["applied"].startswith("not applied: Not ready to go live: 6 of the 8 situations"))
+        self.assertTrue(said["applied"].startswith("not applied: Not ready to go live: 7 of the 9 situations"))
         self.assertIn("uncheckedAgreed", said["applied"])
         self.assertEqual(len(said["obligations"][0]["notChecked"]), 3)
-        self.assertEqual(said["obligations"][0]["notCheckedOfAgents"][0]["situations"], 3)
+        self.assertEqual([a.get("agent") for a in said["obligations"][0]["notCheckedOfAgents"]], ["helper", "checker", None])
         with self.installation(applied=applied):
             said = server.apply_change({"id": "c1", "uncheckedAgreed": True})
         self.assertEqual([p for p, _ in self.posted], ["/api/changes/c1/apply"])
-        self.assertIn("6 of the 8 situations", said["notChecked"])
+        self.assertIn("7 of the 9 situations", said["notChecked"])
         with self.installation(applied=applied, obligations=None):
             said = server.apply_change({"id": "c1"})
         self.assertEqual(said["status"], "APPLIED", "a draft that changes no workflow goes on as before")
@@ -763,7 +771,7 @@ class SolutionProposed(unittest.TestCase):
             self.assertEqual(["the text hello", "the workflow here"], said["unchanged"])
             self.assertEqual(["the text bye", "the workflow new, in Test run"], said["applyInThisOrder"])
             self.assertEqual(list(said)[0], "notReady", "a solution whose workflows are not checked is not presented as ready")
-            self.assertIn("6 of the 8 situations the workflow “New” is obliged to have checked are not checked", said["notReady"])
+            self.assertIn("7 of the 9 situations the workflow “New” is obliged to have checked are not checked", said["notReady"])
             self.assertEqual(said["obligations"][0]["workflow"], "New")
             self.assertNotIn("workflow", said["drafts"][0])
             workflows = {b["target"]: b["payload"] for b in posted if b["kind"] == "workflow"}

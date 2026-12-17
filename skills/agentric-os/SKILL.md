@@ -187,11 +187,13 @@ that matter, before it goes live. So every new workflow and every change of one 
      says how the case ends (`ends`, `outcome`) or whether it opens (`opens`) counts as checking them. One ordinary
      scenario covers many situations; then one per refusal, decline, unanswered approval and agent's outcome. Give
      `check_scenarios` the `workflow` (or `changeId`) so it warns about an id the workflow does not have.
-   - What an agent meets by itself is listed step by step (`notCheckedOfAgents`): a read it, its helpers or its
-     checker make that is refused or gets no answer (`agentRead`), and an action it takes that is refused, gets no
-     answer, or is approved, declined or left unanswered by a person (`agentAction`). Cover them with scenarios where
-     the agent makes that read or takes that action and `world.connections` (or `people.approvals`) answers so; such a
-     scenario covers only the steps that ran in it. A calculation that stops with an error nothing catches (`stopped`:
+   - What an agent meets by itself is listed apart (`notCheckedOfAgents`). A read an agent, a helper or a checker
+     makes that is refused or gets no answer (`agentRead`) is one situation for each agent and operation, whichever
+     steps ask that agent, listed agent by agent with the ids under the operation read. Say it as the agent's read
+     (“the agent “X” reading …”), not a step's. An action it takes that is refused, gets no answer, or is approved,
+     declined or left unanswered by a person (`agentAction`) belongs to the step that takes it and is listed step by
+     step. Cover them with scenarios where the agent makes that read (at any step that asks it) or takes that action,
+     and `world.connections` (or `people.approvals`) answers so. A calculation that stops with an error nothing catches (`stopped`:
      not calculated, not balanced, denied by a person) is covered by a scenario where it does.
    - A situation no scenario can reach (the real system going down in a way no answer shows, a step put together of
      blocks): say so to the user. Marking it as one only a live run can show is a person's decision, never yours: an

@@ -1483,7 +1483,7 @@ def obligations_said(w):
     if w.get("tenantId"):
         lead["tenantId"] = w["tenantId"]
     open_rows = [o for o in rows if o.get("state") == "not checked"]
-    # what the workflow draws comes one by one; what an agent may read or do by itself, step by step
+    # what the workflow draws comes one by one; what an agent may read by itself, agent by agent; do, step by step
     lead["notChecked"] = [brief(o) for o in open_rows if o.get("kind") not in AGENTS_OWN]
     by_agents = agents_own(o for o in open_rows if o.get("kind") in AGENTS_OWN)
     if by_agents:
@@ -1515,22 +1515,56 @@ def obligations_said(w):
 AGENTS_OWN = ("agentRead", "agentAction")
 
 
+def read_of(o):
+    """Whose read an agentRead row is and through which operation: (agent, "connection.operation"), from the row or from
+    its id (<workflow>/<step>/agentRead:<agent>:<connection>.<operation>:<outcome>)."""
+    detail = str(o.get("id") or "").rpartition("/")[2]
+    detail = detail[len("agentRead:"):] if detail.startswith("agentRead:") else ""
+    parts = detail.split(":")
+    agent = o.get("agent") or (parts[0] if len(parts) >= 3 else None)
+    operation = o.get("operation") or (parts[-2] if len(parts) >= 2 else None)
+    return agent or "?", operation or "?"
+
+
 def agents_own(rows):
-    """Situations an agent meets by itself, step by step: each step with the operations it may read or act through and
-    the ids of what is not checked, so a scenario can name them under expect.covers."""
-    steps = {}
+    """Situations an agent meets by itself: its reads agent by agent, each read once whichever steps ask the agent,
+    with the ids of what is not checked under the operation read; its actions step by step, since an action and its
+    approval belong to the step that takes it. The ids are what a scenario names under expect.covers."""
+    agents, steps = {}, {}
     for o in rows:
-        step = steps.setdefault(o.get("stepName") or o.get("step") or "?", {"reads": [], "actions": []})
-        step["reads" if o.get("kind") == "agentRead" else "actions"].append(o.get("id"))
+        if o.get("kind") == "agentRead":
+            agent, operation = read_of(o)
+            agents.setdefault(agent, {}).setdefault(operation, []).append(o.get("id"))
+        else:
+            steps.setdefault(o.get("stepName") or o.get("step") or "?", []).append(o.get("id"))
     said = []
-    for name, found in steps.items():
-        entry = {"step": name, "situations": len(found["reads"]) + len(found["actions"])}
-        if found["reads"]:
-            entry["reads"] = found["reads"]
-        if found["actions"]:
-            entry["actions"] = found["actions"]
-        said.append(entry)
+    for agent, reads in agents.items():
+        said.append({"agent": agent, "said": "what the agent “%s” reads by itself, at any step that asks it" % agent,
+                     "situations": sum(len(ids) for ids in reads.values()), "reads": reads})
+    for step, ids in steps.items():
+        said.append({"step": step, "said": "what an agent does by itself at “%s”" % step, "situations": len(ids),
+                     "actions": ids})
     return said
+
+
+def agents_own_said(w):
+    """How many of a workflow's situations not checked are what an agent reads or does by itself, in words: reads
+    counted once per agent and operation, actions per step."""
+    own = [o for o in w.get("obligations") or [] if isinstance(o, dict) and o.get("state") == "not checked"
+           and o.get("kind") in AGENTS_OWN]
+    if not own:
+        return ""
+    reads = [o for o in own if o.get("kind") == "agentRead"]
+    agents = len({read_of(o)[0] for o in reads})
+    actions = len(own) - len(reads)
+    parts = []
+    if reads:
+        parts.append("%d what %s read%s by %s, once for each agent and read" % (
+            len(reads), "an agent" if agents == 1 else "%d agents" % agents, "s" if agents == 1 else "",
+            "itself" if agents == 1 else "themselves"))
+    if actions:
+        parts.append("%d what an agent does by itself at a step" % actions)
+    return " (of them, %s)" % "; ".join(parts)
 
 
 def open_count(w):
@@ -1551,13 +1585,11 @@ def unchecked_said(workflows):
     for w in open_ones:
         counts = w.get("counts") or {}
         holding = counts.get("holding")
-        own = sum(1 for o in w.get("obligations") or [] if isinstance(o, dict) and o.get("state") == "not checked"
-                  and o.get("kind") in AGENTS_OWN)
         parts.append("%d%s situation%s the workflow “%s” is obliged to have checked %s not checked by approved scenarios%s"
                      % (open_count(w), " of the %d" % holding if isinstance(holding, int) else "",
                         "" if open_count(w) == 1 and not isinstance(holding, int) else "s",
                         w.get("workflowName") or w.get("workflow"), "is" if open_count(w) == 1 else "are",
-                        " (%d of them what an agent reads or does by itself)" % own if own else ""))
+                        agents_own_said(w)))
     who = who_holds("applyDespite")
     return ("Not ready to go live: %s. Only a live run would show what happens in them. Offer the user to write "
             "scenarios that go through them (their ids under expect.covers; get_obligations lists them), run them and "

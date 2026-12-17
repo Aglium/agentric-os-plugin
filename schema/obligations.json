@@ -61,11 +61,11 @@
     },
     {
       "kind": "agentRead",
-      "detail": "<connection>.<operation>:refused or <connection>.<operation>:unavailable",
-      "of": "a runAgent or handleCase step: each read its agent, the agent's helpers and its checker may make by themselves",
+      "detail": "<agent>:<connection>.<operation>:refused or <agent>:<connection>.<operation>:unavailable, the agent being the profile whose read it is",
+      "of": "the workflow, once for each agent and each read it may make by itself, whichever runAgent or handleCase steps ask that agent (as the one asked, a helper or a checker); its element is the first step drawn that asks it",
       "holds": true,
       "said": "the system refusing that read, or not answering it, while the agent works: it is told so and goes on with what it has",
-      "goneThroughWhen": "the system refuses that read (NOT_FOUND or REJECTED), or answers UNAVAILABLE, while the step runs"
+      "goneThroughWhen": "the system refuses that read (NOT_FOUND or REJECTED), or answers UNAVAILABLE, while any step that asks the agent runs"
     },
     {
       "kind": "agentAction",
