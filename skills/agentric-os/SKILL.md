@@ -37,8 +37,9 @@ is made of the same few general parts, and you change them through the `agentric
 2. **Every change is a draft.** `propose_change` stores it and changes nothing live. Always give a `note` saying why,
    in words the person who applies it will read. Fix problems the draft comes back with (`update_change`).
 3. **Check workflows before proposing them.** Build processes only from the blocks `list_blocks` describes, run
-   `check_workflow`, fix every error (`refusesPublishing`), and read the warnings: questions about how it is drawn
-   among them hold a change back once proposed. A new workflow goes in as Test run (`shadow: true`): it records the actions it
+   `check_workflow`, fix every error (`refusesPublishing`), and read the questions about how it is drawn: those open
+   (`questionsOpen`) hold a change back like a situation not checked, those a person said are as intended
+   (`questionsIntended`) and those only shown (`questionsShown`) do not; the rest are plain `warnings`. A new workflow goes in as Test run (`shadow: true`): it records the actions it
    would take and sends none. Going Live is its own, later change.
 4. **Try a change on its examples before it is applied.** An agent or a workflow may have examples: finished cases
    with a known right answer (`list_examples`). A draft of it is tried on them, by itself when there are 5 or more,
@@ -410,7 +411,8 @@ Fix every problem a check gives; do not work around one. A problem names where i
   refused to an access token: a person with the right does it in the Control Center, saying why.
 - Applying a draft whose approved scenarios did not pass is refused, and applying it anyway (`despite`) is refused to
   an access token: a person with the right, whom the refusal names, decides that in the Control Center, with a reason.
-  Fix the workflow instead.
+  Fix the workflow instead. The refusal says, workflow by workflow, what holds it back (its scenarios, situations not
+  checked, questions open) and what to do for each.
 - A refusal says what is missing (a right on the access, a problem in the draft, something changed meanwhile). Tell
   the user plainly; do not try a way around it.
 

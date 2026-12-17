@@ -350,17 +350,18 @@ def list_blocks(a):
 @tool("check_workflow",
       "Check a process before proposing it, as the installation reads its drawing: what refuses publishing (a step "
       "that can never work, such as a value read before anything sets it, a connection's value no step reads, a "
-      "detail an answer does not have) and the rest as warnings, among them the questions about how it is drawn, "
-      "which hold a change of a workflow with approved scenarios back until the drawing changes or a person says they "
-      "are as intended. Changes nothing.",
+      "detail an answer does not have); the questions about how it is drawn that are open, which hold a change back "
+      "until the drawing changes or a person says they are as intended; those a person said are as intended; those "
+      "only shown; and other warnings. Changes nothing.",
       {"processKey": S, "bpmnXml": S}, ["processKey", "bpmnXml"])
 def check_workflow(a):
     return checked_said(call("POST", "/api/case-types/validate", {"processKey": a["processKey"], "bpmnXml": a["bpmnXml"]}))
 
 
 def checked_said(problems):
-    """What the installation says of a drawing: what refuses publishing first, then the warnings, each at its step and in
-    its words. Anything else it answers is passed on as it is."""
+    """What the installation says of a drawing, each at its step and in its words: what refuses publishing first, then
+    the questions about how it is drawn that hold a change back while open, those a person said are as intended, those
+    only shown, and the other warnings. Anything else it answers is passed on as it is."""
     if not isinstance(problems, list):
         return problems
 
@@ -370,19 +371,46 @@ def checked_said(problems):
             told["step"] = p["elementId"]
         return told
 
-    refused = [one(p) for p in problems if isinstance(p, dict) and p.get("error")]
-    warned = [one(p) for p in problems if isinstance(p, dict) and not p.get("error")]
+    def question(p):
+        return p.get("question") if isinstance(p.get("question"), dict) else {}
+
+    rows = [p for p in problems if isinstance(p, dict)]
+    refused = [one(p) for p in rows if p.get("error")]
+    groups = {"questionsOpen": [], "questionsIntended": [], "questionsShown": [], "warnings": []}
+    for p in rows:
+        if p.get("error"):
+            continue
+        q = question(p)
+        if q.get("state") == "as intended":
+            groups["questionsIntended"].append(one(p))
+        elif q.get("effect") == "shown" or q.get("state") == "shown":
+            groups["questionsShown"].append(one(p))
+        elif q.get("effect") == "held":
+            groups["questionsOpen"].append(one(p))
+        else:
+            groups["warnings"].append(one(p))
     said = {"ready": not refused}
-    said["said"] = (("Publishing it is refused: %d thing%s cannot work as drawn. Change the drawing." % (
-        len(refused), "" if len(refused) == 1 else "s")) if refused else "Nothing refuses publishing it.")
-    if warned:
-        said["said"] += (" %d warning%s, among them the questions about how it is drawn: once it is proposed, "
-                         "get_obligations (with the draft) says which hold it back and which are only shown."
-                         % (len(warned), "" if len(warned) == 1 else "s"))
+    words = [("Publishing it is refused: %d thing%s cannot work as drawn. Change the drawing." % (
+        len(refused), "" if len(refused) == 1 else "s")) if refused else "Nothing refuses publishing it."]
+    held = len(groups["questionsOpen"])
+    if held:
+        who = who_holds("applyDespite")
+        words.append("%d question%s about how it is drawn %s open: while open, %s a change of it back like a situation "
+                     "not checked. Offer the user the change of the drawing that answers each; if they say it is right "
+                     "as it is, %s says it is as intended in the Control Center, saying why, never an access token."
+                     % (held, "" if held == 1 else "s", "is" if held == 1 else "are", "it holds" if held == 1 else "they hold",
+                        who if who else "somebody with the right “Applies changes despite scenarios”"))
+    if groups["questionsIntended"]:
+        words.append("%d a person said %s as intended." % (len(groups["questionsIntended"]),
+                                                          "is" if len(groups["questionsIntended"]) == 1 else "are"))
+    if groups["questionsShown"]:
+        words.append("%d %s only shown and never hold%s anything back." % (
+            len(groups["questionsShown"]), "is" if len(groups["questionsShown"]) == 1 else "are",
+            "s" if len(groups["questionsShown"]) == 1 else ""))
+    said["said"] = " ".join(words)
     if refused:
         said["refusesPublishing"] = refused
-    if warned:
-        said["warnings"] = warned
+    said.update({k: v for k, v in groups.items() if v})
     return said
 
 
@@ -1098,6 +1126,32 @@ def who_holds(right, names=None):
     return "anybody who sets the installation up"
 
 
+def held_by_said(held_by, change_id=None):
+    """What holds each workflow of a change back, as the installation says it (heldBy), and what to do for each."""
+    parts = []
+    for h in held_by:
+        name = h.get("workflowName") or h.get("workflow")
+        if h.get("tenantId"):
+            name = "%s (the tenant %s's own)" % (name, h["tenantId"])
+        why, todo = [], []
+        if h.get("scenarios"):
+            why.append("its scenarios (not run on the draft, failed, or approvals lost)")
+            todo.append("run its scenarios on the draft (run_scenarios with changeId %s) and fix the workflow until they "
+                        "pass, never the scenarios a person approved" % (change_id or "of the draft"))
+        situations, questions = h.get("situations") or 0, h.get("questions") or 0
+        if situations:
+            why.append("%d situation%s it is obliged to have checked and no approved scenario checks"
+                       % (situations, "" if situations == 1 else "s"))
+            todo.append("write scenarios that go through them (get_obligations with the changeId lists them)")
+        if questions:
+            why.append("%d question%s about how it is drawn still open" % (questions, "" if questions == 1 else "s"))
+            todo.append("change the drawing so they no longer arise, or have a person with the right say in the "
+                        "Control Center that they are as intended, and why")
+        if why:
+            parts.append("“%s” is held back by %s: %s" % (name, " and ".join(why), "; ".join(todo)))
+    return "Not ready to go live: " + ". ".join(parts) if parts else ""
+
+
 def held_said(refused, change_id=None):
     """A change held back by a workflow's scenarios, or refused to be applied anyway, in words: why, what to do, and who
     may apply it anyway."""
@@ -1112,8 +1166,12 @@ def held_said(refused, change_id=None):
         if refused.answer.get("changeId"):
             change_id = refused.answer["changeId"]
             said += " (%s)" % change_id
-        said += (": run its scenarios on it (run_scenarios with changeId %s) and fix the workflow until they pass, never "
-                 "the scenarios a person approved" % (change_id or "of the draft"))
+        held_by = [h for h in refused.answer.get("heldBy") or [] if isinstance(h, dict)]
+        if held_by:
+            said += ". " + held_by_said(held_by, change_id)
+        else:
+            said += (": run its scenarios on it (run_scenarios with changeId %s) and fix the workflow until they pass, "
+                     "never the scenarios a person approved" % (change_id or "of the draft"))
     said += ". %s may apply it anyway, in the Control Center under Changes, with the reason; whether to ask for that is " \
             "the user's decision" % (who[0].upper() + who[1:] if who else "Only a person with the right")
     return said + "."
@@ -1561,7 +1619,8 @@ def questions_said(w):
 
     def brief(q):
         told = {"id": q.get("id"), "said": q.get("said")}
-        if q.get("stepName") or q.get("step"):
+        # an empty stepName: a question about the workflow as a whole
+        if q.get("stepName") or (q.get("step") and q.get("stepName") != ""):
             told["step"] = q.get("stepName") or q.get("step")
         if q.get("about"):
             told["situations"] = q["about"]
@@ -1577,6 +1636,11 @@ def questions_said(w):
                 for q in rows if q.get("state") == "as intended"]
     if intended:
         said["questionsIntended"] = intended
+    spend = next((q["spend"] for q in rows if q.get("kind") == "mostSpend" and isinstance(q.get("spend"), dict)
+                  and isinstance(q["spend"].get("most"), (int, float))), None)
+    if spend:
+        said["mostSpend"] = "One case may spend up to %s on AI" % (money(spend["most"]) if spend.get("currency", "USD") == "USD"
+                                                                  else "%.2f %s" % (spend["most"], spend["currency"]))
     shown = [q.get("said") for q in rows if q.get("effect") == "shown" and q.get("said")]
     if shown:
         said["questionsShown"] = shown[:QUESTIONS_SHOWN] + (

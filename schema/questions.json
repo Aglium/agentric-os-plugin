@@ -107,10 +107,10 @@
     },
     {
       "kind": "unissuable",
-      "detail": "the connection and operation, as connection.operation",
+      "detail": "the operation as the row names it",
       "reads": "A row of the approval rules that names an action no step and no agent of the workflow may take.",
       "effect": "shown",
-      "said": "Row 3 of the approval rules “When people approve” judges “crm.refund”, which nothing in this workflow does."
+      "said": "Row 3 of the approval rules “When people approve” judges “Refund a payment”, which nothing in this workflow does."
     }
   ],
   "intended": "A person who may make changes live despite scenarios says a question is as intended, and why: POST /api/case-types/{key}/questions/intended, with several questions and one reason at once if they like. The history keeps it as its own kind of change. An access token is refused. A question marked as intended is counted apart, never as answered by a scenario; a question that is gone loses its mark.",
