@@ -524,9 +524,15 @@ def get_agent_claims(a):
 
 
 @tool("list_connections",
-      "Connected systems: each with its events, operations (reads and actions) and whether it is online.")
+      "Connected systems: each with its events, operations (reads and actions), whether it is online and how its files "
+      "came out when checked against a stand-in of its system (`standInChecked`, in words; check_connection says which "
+      "situations failed and what to do).")
 def list_connections(a):
-    return call("GET", "/api/connectors")
+    connections = call("GET", "/api/connectors")
+    if not isinstance(connections, list):
+        return connections
+    return [dict(c, standInChecked=stand_in_summary_said(c.get("standInCheck"))) if isinstance(c, dict) else c
+            for c in connections]
 
 
 @tool("get_settings", "Values of this installation that workflows refer to (addresses, time zone, ...).")
@@ -1126,10 +1132,28 @@ def who_holds(right, names=None):
     return "anybody who sets the installation up"
 
 
+def connection_held_said(h, change_id=None):
+    """What holds a connection's change back, as the installation says it in heldBy, and what to do."""
+    name, state = h["connection"], h.get("standInCheck")
+    look = "check_connection with changeId %s" % change_id if change_id else "check_connection with the draft's changeId"
+    if state == "checking":
+        return ("The connection “%s” is still being checked against a stand-in of its system, which takes a minute or "
+                "two: apply it again once the check has ended (%s says how it went)" % (name, look))
+    if state == "refused":
+        return ("The connection “%s” could not be checked against a stand-in of its system at all: %s says why; fix its "
+                "files and propose them again" % (name, look))
+    failed = h.get("failed") or 0
+    return ("The connection “%s” did not pass the check against a stand-in of its system (%s failed): %s says what "
+            "failed and what to change in its routes; fix them and propose them again" % (name, tries(failed), look))
+
+
 def held_by_said(held_by, change_id=None):
     """What holds each workflow of a change back, as the installation says it (heldBy), and what to do for each."""
     parts = []
     for h in held_by:
+        if h.get("connection") and not h.get("workflow"):
+            parts.append(connection_held_said(h, change_id))
+            continue
         name = h.get("workflowName") or h.get("workflow")
         if h.get("tenantId"):
             name = "%s (the tenant %s's own)" % (name, h["tenantId"])
@@ -1150,6 +1174,115 @@ def held_by_said(held_by, change_id=None):
         if why:
             parts.append("“%s” is held back by %s: %s" % (name, " and ".join(why), "; ".join(todo)))
     return "Not ready to go live: " + ". ".join(parts) if parts else ""
+
+
+def tries(n):
+    return "%d tr%s" % (n, "y" if n == 1 else "ies")
+
+
+def stand_in_summary_said(s):
+    """How a connection's files came out against a stand-in of its system (standInCheck of the list), in words."""
+    if not isinstance(s, dict):
+        return "Its program is started by somebody else, so there is nothing here to check against a stand-in of its system."
+    state, outcome = s.get("state"), s.get("outcome")
+    failed, unchecked = s.get("failed") or 0, s.get("unchecked") or 0
+    if state == "checking":
+        return "Being checked against a stand-in of its system now; that takes a minute or two."
+    if state == "never":
+        return "Its files have not been checked against a stand-in of its system yet."
+    if state == "not_checked":
+        return "Not checked against a stand-in of its system here; check_connection says why."
+    if state == "refused":
+        return "Its files could not be checked against a stand-in of its system at all; check_connection says why."
+    if outcome == "failed":
+        said = "Failed %s against a stand-in of its system: a change of its files is held back until they pass" % tries(failed)
+    elif outcome == "unchecked":
+        said = "Nothing failed against a stand-in of its system, but %s could not be made" % tries(unchecked)
+    else:
+        return "Passed every situation it was checked in against a stand-in of its system."
+    return said + "; check_connection says which and what to do."
+
+
+def stand_in_operations_said(situations, which):
+    """Each operation of a stand-in check that failed or could not be tried, in words, situation by situation."""
+    said = []
+    for situation in situations:
+        for one in situation.get(which) or []:
+            if not isinstance(one, dict):
+                continue
+            row = {"situation": situation.get("said") or situation.get("key"),
+                   "operation": one.get("operationSaid") or "an operation"}
+            for field, key in (("cameBack", "words"), ("wrong", "wrong"), ("toDo", "toDo")):
+                if one.get(key):
+                    row[field] = one[key]
+            said.append(row)
+    return said
+
+
+def stand_in_check_said(view):
+    """A connection's stand-in check (StandInCheckView) as people read it: what failed first, in words, then what could
+    not be tried, and apart from them what to change in the routes, for whoever writes them."""
+    if not isinstance(view, dict):
+        return view
+    whose = "the draft %s" % view["change"] if view.get("change") else "the files the connection has now"
+    Whose = whose[0].upper() + whose[1:]
+    state, outcome = view.get("state"), view.get("outcome")
+    situations = [s for s in view.get("situations") or [] if isinstance(s, dict)]
+    answer = {}
+    if view.get("unavailable"):
+        answer["said"] = "Connections cannot be checked against a stand-in on this installation: %s." % \
+                         str(view["unavailable"]).rstrip(".")
+    elif state == "nothing":
+        answer["said"] = "Its program is started by somebody else, so there is nothing here to check."
+    elif state == "checking":
+        answer["said"] = ("%s are being checked against a stand-in of its system now; that takes a minute or two. Ask "
+                          "again in a while." % Whose)
+    elif state == "never":
+        answer["said"] = "%s have not been checked against a stand-in of its system yet." % Whose
+    elif state in ("not_checked", "refused"):
+        answer["said"] = "%s %s against a stand-in of its system%s" % (
+            Whose,
+            "were not checked" if state == "not_checked" else "could not be checked at all",
+            ": %s." % str(view["said"]).rstrip(".") if view.get("said") else ".")
+        if state == "refused":
+            answer["said"] += " Fix its files and propose them again."
+    else:
+        failed = [s for s in situations if s.get("failed")]
+        unchecked = [s for s in situations if s.get("unchecked")]
+        if failed:
+            names = []
+            for s in failed:
+                ops = []
+                for one in s["failed"]:
+                    op = one.get("operationSaid") if isinstance(one, dict) else None
+                    if op and "“%s”" % op not in ops:
+                        ops.append("“%s”" % op)
+                names.append("“%s” for %s" % (s.get("said") or s.get("key"), ", ".join(ops) or "an operation"))
+            answer["said"] = ("%s did not pass %s against a stand-in of its system: %s. A change of these files is held "
+                              "back until they pass: fix the routes as each says and propose them again."
+                              % (Whose, "a situation" if len(failed) == 1 else
+                                 "%d situations" % len(failed), "; ".join(names)))
+        elif unchecked:
+            answer["said"] = ("Nothing of %s failed against a stand-in of its system, but some could not be tried%s."
+                              % (whose, "" if view.get("standIn", True) else
+                                 ": it has no stand-in, so only how it fails was checked; give it one to check the rest"))
+        else:
+            answer["said"] = "%s passed every situation they were checked in against a stand-in of its system." % Whose
+        if failed:
+            answer["failed"] = stand_in_operations_said(failed, "failed")
+        if unchecked:
+            answer["unchecked"] = stand_in_operations_said(unchecked, "unchecked")
+        routes = [{"situation": s.get("key"), "operation": one.get("operation"), "variant": one.get("variant"),
+                   "toDoInRoutes": one["toDoInRoutes"]}
+                  for s in failed for one in s["failed"] if isinstance(one, dict) and one.get("toDoInRoutes")]
+        if routes:
+            answer["forTheRoutes"] = routes
+    if view.get("holdsBack") is not None:
+        answer["holdsBack"] = bool(view["holdsBack"])
+    for key in ("counts", "finishedAt"):
+        if view.get(key) is not None:
+            answer[key] = view[key]
+    return answer
 
 
 def held_said(refused, change_id=None):
@@ -2225,12 +2358,39 @@ CONNECTION_ARGS = {
       "the description. Says each problem with where it is; `ready` is true when nothing stops it. `contractSet` says, "
       "without running anything, which situations the connections' program will run on it against a stand-in of the "
       "system (refusing, finding nothing, not answering, an answer that cannot be read, a refused sign-in, a command "
-      "repeated, each named refusal) and which stay unchecked until the stand-in says what they need.",
-      CONNECTION_ARGS, ["description"])
+      "repeated, each named refusal) and which stay unchecked until the stand-in says what they need. `standInCheck` "
+      "passes on how the installation's own check came out when it has the connection (its files as they are now, or "
+      "a draft's with `changeId`): what failed first, operation by operation in words, with what came back and what to "
+      "do, then what could not be tried, and `forTheRoutes`, what to change in the routes in the names they are written "
+      "with, for whoever writes them (not for the user).",
+      dict(CONNECTION_ARGS, changeId=dict(S, description="a draft of the connection, to read its check instead of that of "
+                                                         "the files it has now")), ["description"])
 def check_connection(a):
     report = build_connection.check(SCHEMA, a["description"], a.get("routes"), a.get("standIn"))
+    more = {}
+    name = a["description"].get("connector") if isinstance(a["description"], dict) else None
+    if name or a.get("changeId"):
+        more["standInCheck"] = installation_stand_in_check(name, a.get("changeId"))
     return schema_said(report.answer(contractSet=build_connection.contract_set(SCHEMA, a["description"], a.get("standIn"))
-                                     if isinstance(a["description"], dict) else None))
+                                     if isinstance(a["description"], dict) else None, **more))
+
+
+def installation_stand_in_check(name, change_id=None):
+    """How the installation's check of a connection's files against a stand-in of its system came out, in words; what
+    stands in the way when it cannot be read."""
+    if not name and change_id:
+        try:
+            name = (call("GET", "/api/changes/%s" % quote(change_id)) or {}).get("target")
+        except Refused as refused:
+            return {"said": "The installation's check against a stand-in could not be read: %s" % refused}
+    try:
+        view = call("GET", "/api/connectors/%s/stand-in-check" % quote(name), query={"change": change_id})
+    except Refused as refused:
+        if not change_id and refused.status == 404:
+            return {"said": "The installation does not have this connection yet: it checks its files against a "
+                            "stand-in of its system once they are proposed."}
+        return {"said": "The installation's check against a stand-in could not be read: %s" % refused}
+    return stand_in_check_said(view)
 
 
 @tool("write_connection",
@@ -2249,25 +2409,37 @@ def write_connection(a):
 @tool("propose_connection",
       "Propose a new or changed connection to the installation as a draft, once check_connection finds nothing that "
       "stops it: the installation checks it again, and a person applies it under Changes. Keeping its files starts "
-      "nothing; a person starts its program on the connection's page and enters its settings there.",
-      dict(CONNECTION_ARGS, note=dict(S, description="why, in words the person who applies it will read")),
+      "nothing; a person starts its program on the connection's page and enters its settings there. The draft carries "
+      "the stand-in when one is given and otherwise keeps the one the connection has; the installation checks the "
+      "files against it, and `standInCheck` says how far that has got. A change whose check failed is held back.",
+      dict(CONNECTION_ARGS, note=dict(S, description="why, in words the person who applies it will read"),
+           removeStandIn=dict(B, description="only when the user asks for it: take away the stand-in the connection "
+                                             "has, so that only how it fails is checked")),
       ["description", "note"], read_only=False)
 def propose_connection(a):
     report = build_connection.check(SCHEMA, a["description"], a.get("routes"), a.get("standIn"))
     if report.problems:
         return schema_said(report.answer(said="Not proposed: fix the problems first."))
-    written = build_connection.files(a["description"], a.get("routes"))
+    if a.get("removeStandIn") and a.get("standIn") is not None:
+        return schema_said(report.answer(said="Not proposed: give a stand-in or take the one it has away, not both."))
+    written = build_connection.files(a["description"], a.get("routes"), a.get("standIn"))
     routes = next((text for name, text in written.items() if name.startswith("routes/")), None)
     looked = call("POST", "/api/connectors/check-file", {"file": written["connector.yaml"], "routes": routes})
     payload = {"file": written["connector.yaml"]}
     if routes is not None:
         payload["routes"] = routes
+    more = {}
+    if "stand-in.yaml" in written:
+        payload["standIn"] = written["stand-in.yaml"]
+    elif a.get("removeStandIn"):
+        payload["standIn"] = ""
+        more["standIn"] = "The draft takes away the stand-in the connection has: only how it fails will be checked."
+    else:
+        more["standIn"] = "The draft keeps the stand-in the connection has, if it has one."
     draft = change(call("POST", "/api/changes", {"kind": "connection", "target": a["description"]["connector"],
                                                  "payload": payload, "note": a["note"]}))
-    more = {}
-    if a.get("standIn") is not None:
-        more["standIn"] = ("The stand-in is not sent with the draft: the installation does not take it yet. Keep it "
-                           "beside connector.yaml (write_connection), where a solution carries it.")
+    if isinstance(draft, dict) and draft.get("id") and routes is not None:
+        more["standInCheck"] = installation_stand_in_check(a["description"]["connector"], draft["id"])
     return schema_said(report.answer(installationSays=looked, draft=draft, **more))
 
 

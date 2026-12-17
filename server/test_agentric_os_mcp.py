@@ -1374,5 +1374,121 @@ class Versions(unittest.TestCase):
             self.assertEqual(json.load(file)["version"], server.VERSION)
 
 
+STAND_IN_FAILED = {
+    "connection": "orders", "change": "d7", "state": "done", "outcome": "failed", "holdsBack": True, "standIn": True,
+    "counts": {"passed": 5, "failed": 2, "unchecked": 1},
+    "situations": [
+        {"key": "answers", "said": "It answers", "outcome": "passed", "passed": 2, "failed": [], "unchecked": []},
+        {"key": "refuses", "said": "It refuses", "outcome": "failed", "passed": 0,
+         "failed": [{"operation": "order.cancel", "operationSaid": "Cancel an order", "variant": "status-400",
+                     "status": "FAILED", "words": "java.lang.IllegalStateException", "wrong": ["clean-words"],
+                     "toDo": "Say the refusal in words a person can read.",
+                     "toDoInRoutes": "Throw Refusal$Rejected with the words of the answer."},
+                    {"operation": "order.get", "operationSaid": "Read an order", "variant": "status-400",
+                     "status": "FAILED", "toDo": "Refuse it as rejected.", "toDoInRoutes": None}],
+         "unchecked": []},
+        {"key": "repeated", "said": "The same command twice", "outcome": "unchecked", "passed": 0, "failed": [],
+         "unchecked": [{"operation": "order.cancel", "operationSaid": "Cancel an order",
+                        "toDo": "Say in the stand-in what it answers the second time."}]}]}
+
+
+class StandInChecks(unittest.TestCase):
+    def setUp(self):
+        sys.path.insert(0, os.path.dirname(__file__))
+        import test_building
+        self.description, self.routes = test_building.DESCRIPTION, test_building.ROUTES
+        self.stand_in = test_building.Connection.STAND_IN
+
+    def test_a_check_leads_with_what_failed_in_words_and_keeps_the_routes_apart(self):
+        said = server.stand_in_check_said(STAND_IN_FAILED)
+        self.assertEqual(list(said)[0], "said")
+        self.assertIn("The draft d7 did not pass a situation against a stand-in of its system: “It refuses” for "
+                      "“Cancel an order”, “Read an order”", said["said"])
+        self.assertNotIn("order.cancel", said["said"])
+        self.assertEqual({"situation": "It refuses", "operation": "Cancel an order", "cameBack": "java.lang.IllegalStateException",
+                          "wrong": ["clean-words"], "toDo": "Say the refusal in words a person can read."}, said["failed"][0])
+        self.assertEqual("Cancel an order", said["unchecked"][0]["operation"])
+        self.assertEqual([{"situation": "refuses", "operation": "order.cancel", "variant": "status-400",
+                           "toDoInRoutes": "Throw Refusal$Rejected with the words of the answer."}], said["forTheRoutes"])
+        self.assertTrue(said["holdsBack"])
+
+    def test_each_state_of_a_check_is_said(self):
+        self.assertIn("being checked", server.stand_in_check_said({"state": "checking"})["said"])
+        self.assertIn("have not been checked", server.stand_in_check_said({"state": "never"})["said"])
+        self.assertIn("started by somebody else", server.stand_in_check_said({"state": "nothing"})["said"])
+        refused = server.stand_in_check_said({"state": "refused", "said": "the routes could not be read"})
+        self.assertIn("could not be checked at all against a stand-in of its system: the routes could not be read. Fix its files", refused["said"])
+        passed = server.stand_in_check_said({"state": "done", "outcome": "passed", "situations": []})
+        self.assertIn("passed every situation", passed["said"])
+        bare = server.stand_in_check_said({"state": "done", "outcome": "unchecked", "standIn": False,
+                                           "situations": [STAND_IN_FAILED["situations"][2]]})
+        self.assertIn("it has no stand-in, so only how it fails was checked", bare["said"])
+
+    def test_the_list_of_connections_says_how_each_check_came_out(self):
+        listed = [{"name": "orders", "standInCheck": {"state": "done", "outcome": "failed", "failed": 2, "unchecked": 0}},
+                  {"name": "mail", "standInCheck": None},
+                  {"name": "shop", "standInCheck": {"state": "checking"}}]
+        with mock.patch.object(server, "call", return_value=listed):
+            said = server.list_connections({})
+        self.assertIn("Failed 2 tries against a stand-in of its system: a change of its files is held back", said[0]["standInChecked"])
+        self.assertIn("started by somebody else", said[1]["standInChecked"])
+        self.assertIn("Being checked", said[2]["standInChecked"])
+        self.assertEqual("orders", said[0]["name"])
+
+    def test_check_connection_passes_on_the_installations_check(self):
+        asked = []
+
+        def call(method, path, body=None, query=None):
+            asked.append((method, path, query))
+            return STAND_IN_FAILED
+        with mock.patch.object(server, "call", side_effect=call):
+            said = server.check_connection({"description": self.description, "routes": self.routes, "changeId": "d7"})
+        self.assertEqual([("GET", "/api/connectors/orders/stand-in-check", {"change": "d7"})], asked)
+        self.assertIn("did not pass a situation", said["standInCheck"]["said"])
+        with mock.patch.object(server, "call", side_effect=server.Refused("no such connection", 404, {})):
+            said = server.check_connection({"description": self.description, "routes": self.routes})
+        self.assertIn("does not have this connection yet", said["standInCheck"]["said"])
+
+    def propose(self, **more):
+        sent = {}
+
+        def call(method, path, body=None, query=None):
+            if path == "/api/changes":
+                sent.update(body)
+                return {"id": "d7", "kind": "connection", "target": "orders", "status": "DRAFT"}
+            if path.endswith("/stand-in-check"):
+                return {"state": "checking", "change": query.get("change")}
+            return {}
+        with mock.patch.object(server, "call", side_effect=call):
+            said = server.propose_connection(dict({"description": self.description, "routes": self.routes,
+                                                   "note": "orders"}, **more))
+        return sent, said
+
+    def test_a_proposed_connection_carries_its_stand_in_and_never_wipes_it_by_accident(self):
+        sent, said = self.propose(standIn=self.stand_in)
+        self.assertIn("address: orders.base-url", sent["payload"]["standIn"])
+        self.assertIn("are being checked against a stand-in", said["standInCheck"]["said"])
+        sent, said = self.propose()
+        self.assertNotIn("standIn", sent["payload"])
+        self.assertIn("keeps the stand-in", said["standIn"])
+        sent, said = self.propose(removeStandIn=True)
+        self.assertEqual("", sent["payload"]["standIn"])
+        sent, said = self.propose(removeStandIn=True, standIn=self.stand_in)
+        self.assertEqual({}, sent)
+        self.assertIn("not both", said["said"])
+
+    def test_a_change_held_by_a_connections_check_says_why_and_what_to_do(self):
+        for state, failed, words in (("checking", 0, "is still being checked against a stand-in of its system"),
+                                     ("refused", 0, "could not be checked against a stand-in of its system at all"),
+                                     ("done", 2, "did not pass the check against a stand-in of its system (2 tries failed)")):
+            held = server.Refused("held", 422, {"held": True, "changeId": "d7", "whoMayOverride": ["Ann Lee"],
+                                                "heldBy": [{"connection": "orders", "standInCheck": state, "failed": failed}]})
+            said = server.held_said(held, "c1")
+            self.assertIn("Not ready to go live: The connection “orders” " + words, said)
+            self.assertIn("check_connection with changeId d7", said)
+            self.assertNotIn("run_scenarios", said)
+            self.assertIn("Ann Lee may apply it anyway", said)
+
+
 if __name__ == "__main__":
     unittest.main()

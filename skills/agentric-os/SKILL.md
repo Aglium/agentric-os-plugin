@@ -320,7 +320,16 @@ installation is reached (then the installation checks again when a draft is prop
   refusal. `check_connection` checks it and says in `contractSet` which situations will run and which stay unchecked
   until the stand-in says what they need. A system that does not let the connection in (a wrong or withdrawn key) is
   refused with `Refusal$NotLetIn` in words that send the person to the connection's settings: the caller is told the
-  settings need fixing, never "refused" or "try again later". The stand-in is not sent with a proposed draft yet. Settings are named `{{key}}` and listed under configuration, never written in.
+  settings need fixing, never "refused" or "try again later". `propose_connection` sends the stand-in with the draft;
+  leaving it out keeps the one the connection has, and only `removeStandIn`, on the user's word, takes it away. The
+  installation then runs those situations itself, whenever files are drafted or kept, and a change whose files failed
+  one is held back. `check_connection` (with the draft's `changeId`, or without for the files the connection has now)
+  passes on how that came out: tell the user first what failed, operation by operation in `standInCheck.failed`'s
+  words, then what could not be tried; `forTheRoutes` is for you, what to change in the routes in the names they are
+  written with, and never for the user. `list_connections` says in `standInChecked` how each connection's check came
+  out. A change held back by a connection's check says whether it is still being checked (apply it again in a minute
+  or two), could not be checked at all, or failed (fix the routes as check_connection says and propose them again).
+  Settings are named `{{key}}` and listed under configuration, never written in.
   After it is applied, a person enters its settings and starts its program on the connection's page the first
   time; later changes of its files start a running program again by themselves (`program` in apply_change's answer).
   A connection that answers requests from outside (pages people open, webhooks another system calls) says
