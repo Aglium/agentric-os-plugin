@@ -22,7 +22,7 @@ is made of the same few general parts, and you change them through the `agentric
 | Files of a case | Reports, scans and books of figures given to a case, read page by page; found in and quoted by page as its agents do, with what reading and finding cost | `list_case_files`, `search_case_files`, `read_case_file_page`, `give_case_file`, `read_case_file_again`, `remove_case_file` |
 | New workflows | Made from a description | `draft_workflow_from_description`, `get_workflow_launch`, `try_workflow_draft`, `set_workflow_draft_senders` |
 | Examples and exams | Cases with a known right answer, and changes tried on them before they are applied | `list_examples`, `case_examples`, `add_example`, `mark_reference_example`, `remove_example`, `run_exam`, `get_exam`, `stop_exam` |
-| Scenarios | What a workflow has to do, as situations it is tried on (what starts the case, what the systems, agents and people answer, what the case must and must never come to); a draft of it is applied only once they pass on exactly that version | `get_obligations`, `get_scenarios`, `check_scenarios`, `write_scenarios`, `propose_scenarios`, `run_scenarios`, `get_scenario_run`, `stop_scenario_run`, `approve_scenarios` (a person's, only on their word) |
+| Scenarios | What a workflow has to do, as situations it is tried on (what starts the case, what the systems, agents and people answer, what the case must and must never come to); a draft of it is applied only once they pass on exactly that version | `get_obligations`, `get_scenarios`, `check_scenarios`, `write_scenarios`, `propose_scenarios`, `run_scenarios`, `get_scenario_run`, `get_scenario_result`, `stop_scenario_run`, `approve_scenarios` (a person's, only on their word) |
 | Problems | What is wrong with the installation or works badly in it, what it costs, and what was drafted about it | `list_problems`, `get_problem` |
 | Unusual situations and Test run | Situations agents keep meeting, and how a workflow in Test run compares with people | `list_repeating_situations`, `close_situation`, `test_run`, `compare_case` |
 | Why a value is what it is | Each value of a case followed back to its sources: the answer a system gave then, the row of rules, the agent and the words it quoted, the person who changed it and why | `explain_value`, `list_weak_values`, `get_kept_answer`, `get_case_decisions` |
@@ -237,10 +237,13 @@ that matter, before it goes live. So every new workflow and every change of one 
    money. When it costs anything, or nobody can tell, run only once the user agreed (`costAgreed: true`; without it
    `run_scenarios` starts nothing and says the cost). Then `run_scenarios` with the `changeId` runs them on exactly what
    it would make live, on a copy rolled back afterwards: nothing is sent, no system is called. A run goes on in the background: `run_scenarios` follows it for up to a minute, then says how far
-   it got; follow it with `get_scenario_run`, or stop it with `stop_scenario_run` (it stops at once and passes
-   nothing). A scenario that could not be run (the spending limit reached) fails. One whose event opened no case
-   ends as not opened, with why in `said`. Read each failing one (`said`, `differences`, its `steps`: the steps and
-   each way taken between them, from → to with the way's name), fix the workflow, not the scenario, and run again.
+   it got; follow it with `get_scenario_run` (what each scenario came to, short enough to ask for as often as needed),
+   or stop it with `stop_scenario_run` (it stops at once and passes nothing). A scenario that could not be run (the
+   spending limit reached) fails. One whose event opened no case ends as not opened, with why in `said`. Read each
+   failing one (`said`, `differences`, then `get_scenario_result` with the run's id and its name for its `steps`: the
+   steps and each way taken between them, from → to with the way's name), fix the workflow, not the scenario, and run
+   again. A set of scenarios too large to pass as an argument is written to a JSON file and given by its path
+   (`scenariosFile`); a large payload of a draft likewise (`payloadFile`).
    Say what the run cost (`spent`). Each result says which situations its case went through (`covers`), and the run
    says how many the approved scenarios still leave not checked (`coverage`, with the first of them in words): write
    scenarios for those too, or tell the user why not.

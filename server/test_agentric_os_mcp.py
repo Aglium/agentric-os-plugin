@@ -238,7 +238,7 @@ class Scenarios(unittest.TestCase):
         turn), who holds the rights of scenarios."""
         posted, gotten, self.queries = [], [], []
 
-        def call(method, path, body=None, query=None):
+        def call(method, path, body=None, query=None, timeout=None):
             if path.endswith("/obligations"):
                 return {"workflows": []}
             if path == "/api/scenario-rights":
@@ -429,6 +429,70 @@ class Scenarios(unittest.TestCase):
         with mock.patch.object(server, "call", return_value=copy.deepcopy(RUN)) as called:
             self.assertFalse(server.get_scenario_run({"id": "r1"})["passed"])
         self.assertEqual(called.call_args.args, ("GET", "/api/scenario-runs/r1"))
+
+    def test_one_scenario_of_a_run_is_read_whole_on_its_own(self):
+        whole = {"name": "An order not found", "passed": False, "differences": ["Expected done but it went to a person"],
+                 "steps": [{"kind": "step", "step": "Look"}], "actionsDone": [], "reads": [], "cost": 0}
+        with mock.patch.object(server, "call", return_value=whole) as called:
+            said = server.get_scenario_result({"id": "r1", "name": "An order not found"})
+        self.assertEqual(called.call_args.args, ("GET", "/api/scenario-runs/r1/result"))
+        self.assertEqual(called.call_args.kwargs, {"query": {"name": "An order not found"}})
+        self.assertEqual(list(said)[:3], ["name", "passed", "differences"])
+        self.assertEqual(said["steps"], [{"kind": "step", "step": "Look"}])
+
+    def test_following_a_run_never_waits_longer_than_it_follows(self):
+        timeouts = []
+
+        def call(method, path, body=None, query=None, timeout=None):
+            if method == "GET" and path.startswith("/api/scenario-runs/"):
+                timeouts.append(timeout)
+                return copy.deepcopy(RUN)
+            if path.endswith("/obligations"):
+                return {"workflows": []}
+            if method == "GET":
+                return {"estimate": 0, "limit": 2.0}
+            return started(RUN)
+        with mock.patch.object(server, "call", side_effect=call):
+            server.run_scenarios({"workflow": "orderThanks"})
+        self.assertTrue(timeouts)
+        self.assertTrue(all(t is not None and t <= server.FOLLOW_SECONDS + 10 for t in timeouts), timeouts)
+
+    def test_scenarios_and_a_payload_are_given_as_a_file(self):
+        scenarios = {"scenarios": [{"name": "Paid", "situation": {"event": {"type": "order.paid"}}, "expect": {"ends": "done"}}]}
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, "scenarios.json")
+        with open(path, "w", encoding="utf-8") as file:
+            json.dump(scenarios, file)
+
+        def call(method, path, body=None, query=None):
+            if method == "POST":
+                return {"id": "d1", "status": "DRAFT", "kind": body["kind"], "target": body["target"]}
+            raise server.Refused("no installation")
+        with mock.patch.object(server, "call", side_effect=call) as called, \
+                mock.patch.object(server, "schema_said", side_effect=lambda x: x):
+            said = server.propose_scenarios({"workflow": "orderThanks", "scenariosFile": path, "note": "criteria agreed"})
+        self.assertEqual(said["draft"]["id"], "d1")
+        posted = [c.args for c in called.call_args_list if c.args[0] == "POST"]
+        self.assertEqual(posted[0][2]["payload"], scenarios)
+        with self.assertRaises(server.Refused) as refused:
+            server.propose_scenarios({"workflow": "orderThanks", "scenarios": scenarios, "scenariosFile": path, "note": "x"})
+        self.assertIn("not both", str(refused.exception))
+        with self.assertRaises(server.Refused) as refused:
+            server.check_scenarios({})
+        self.assertIn("scenariosFile", str(refused.exception))
+        broken = os.path.join(folder, "broken.json")
+        with open(broken, "w", encoding="utf-8") as file:
+            file.write("{not json")
+        with self.assertRaises(server.Refused) as refused:
+            server.propose_scenarios({"workflow": "orderThanks", "scenariosFile": broken, "note": "x"})
+        self.assertIn("does not hold the scenarios as JSON", str(refused.exception))
+        payload = os.path.join(folder, "payload.json")
+        with open(payload, "w", encoding="utf-8") as file:
+            json.dump({"shadow": True}, file)
+        with mock.patch.object(server, "call", return_value={"id": "c1", "status": "DRAFT"}) as called, \
+                mock.patch.object(server, "with_obligations", side_effect=lambda x: x):
+            server.propose_change({"kind": "workflow", "target": "w", "note": "why", "payloadFile": payload})
+        self.assertEqual(called.call_args.args[2]["payload"], {"shadow": True})
 
     def test_approving_is_sent_as_said_and_a_token_is_told_who_may(self):
         def call(method, path, body=None, query=None):

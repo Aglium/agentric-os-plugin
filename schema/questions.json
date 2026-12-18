@@ -15,7 +15,7 @@
     {
       "kind": "readBeforeSet",
       "detail": "the name of the value",
-      "reads": "Every way through the drawing from its start, with the values a workflow that runs it hands it (flowable:in). A connection's answer and a calculation's result count as set only on the step's normal way out, never on a way out for an error; a value set to values.nothing() counts as not set. A read guarded by values.none or values.any of the same value is not judged.",
+      "reads": "Every way through the drawing from its start, with the values a workflow that runs it hands it (flowable:in). A connection's answer counts as set only on the step's normal way out, never on a way out for an error; an agent's decision counts as set on the way out of its unusual situations too, and a calculation's result on the way out of NOT_BALANCED, since the step keeps what it worked out before it stops (a catch of any error may have it); a value set to values.nothing() counts as not set. A read guarded by values.none or values.any of the same value is not judged.",
       "effect": "refused when no way sets the value before the step reads it, held when some ways do and others do not",
       "said": "“Take the claim” uses what “Read the claim” found, but on the way from “The claim is gone?” nothing has read it, so the step would stop the case. Read it first, or take another way."
     },
@@ -60,7 +60,7 @@
     {
       "kind": "otherSystem",
       "detail": "the connection and the thing, as connection.thing",
-      "reads": "connector.<connection>.<thing> named in any expression of the workflow, or in a text it writes, where no step of the workflow reads that thing of that connection.",
+      "reads": "connector.<connection>.<thing> named in any expression of the workflow, or in a text it writes, where no step of the workflow reads that thing of that connection. A connection that has not yet described the operation a step calls (its program not started, as while a configuration is being put in) is not judged until it does.",
       "effect": "refused",
       "said": "“Write the reply” puts in “reservation” of the connection “crm”, and no step of this workflow reads it, so it is always empty."
     },

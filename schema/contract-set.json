@@ -134,7 +134,8 @@
         "reason": "the reason that came back, if any",
         "words": "the words that came back",
         "wrong": ["the keys of the clean-words rule broken, or what else is wrong, in words"],
-        "toDo": "what to do, in words, when it did not pass"
+        "toDo": "what to do, when it did not pass, in words for whoever edits the connection, naming no code",
+        "toDoInRoutes": "the same for whoever writes the routes, naming the refusal to throw or the exchange property to use, when there is one"
       }
     ]
   }

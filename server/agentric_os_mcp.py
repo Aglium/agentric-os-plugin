@@ -169,8 +169,29 @@ def without_secrets(text):
     return TOKEN_LIKE.sub("[the access token]", text)
 
 
-def call(method, path, body=None, query=None):
-    return send(method, path, json.dumps(body).encode("utf-8") if body is not None else None, "application/json", query)
+def call(method, path, body=None, query=None, timeout=None):
+    return send(method, path, json.dumps(body).encode("utf-8") if body is not None else None, "application/json", query,
+                timeout)
+
+
+def json_file(local_path, what):
+    """A JSON file of this computer, read: for something too large to pass in a tool's arguments."""
+    name, content = local_file(local_path)
+    try:
+        return json.loads(content.decode("utf-8-sig"))
+    except (ValueError, UnicodeDecodeError) as error:
+        raise Refused("The file %s does not hold %s as JSON (%s). Write it as JSON, the same as the tool's argument "
+                      "would be." % (name, what, error))
+
+
+def read_in(a, key, file_key, what):
+    """The arguments with `key` read from the file `file_key` names, when it names one: either, never both."""
+    if a.get(file_key):
+        if a.get(key) is not None:
+            raise Refused("Give %s either in `%s` or as a file in `%s`, not both." % (what, key, file_key))
+        a = dict(a)
+        a[key] = json_file(a[file_key], what)
+    return a
 
 
 def local_file(local_path):
@@ -198,7 +219,7 @@ def send_file(path, local_path):
     return send("POST", path, data, "multipart/form-data; boundary=" + boundary)
 
 
-def send(method, path, data, content_type, query=None):
+def send(method, path, data, content_type, query=None, timeout=None):
     base, token = where_and_token()
     url = base + path
     if query:
@@ -212,7 +233,7 @@ def send(method, path, data, content_type, query=None):
     if data is not None:
         request.add_header("Content-Type", content_type)
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+        with urllib.request.urlopen(request, timeout=timeout or TIMEOUT) as response:
             text = response.read().decode("utf-8")
             if not text.strip():
                 return {"done": True}
@@ -232,7 +253,7 @@ def send(method, path, data, content_type, query=None):
         raise Refused("The installation at %s cannot be reached (%s). Check the address and the network."
                       % (urllib.parse.urlsplit(base).hostname or "the address set", error.reason))
     except (TimeoutError, socket.timeout):
-        raise Refused("The installation did not answer within %d seconds." % TIMEOUT)
+        raise Refused("The installation did not answer within %d seconds." % (timeout or TIMEOUT))
 
 
 def explain(status, text, method, path):
@@ -1013,9 +1034,12 @@ def list_change_kinds(a):
        "problem": dict(I, description="the problem the draft is about (id from list_problems): the draft then says "
                                       "why it was made, and the problem lists it"),
        "workbookPath": dict(S, description="for a calculation worked out by an Excel model: the model's path on this "
-                                           "computer, sent as the payload's workbook")},
+                                           "computer, sent as the payload's workbook"),
+       "payloadFile": dict(S, description="instead of `payload`: the path on this computer of a JSON file holding it; "
+                                          "for a large one")},
       ["kind", "note"], read_only=False)
 def propose_change(a):
+    a = read_in(a, "payload", "payloadFile", "the payload")
     body = {k: a[k] for k in ("kind", "target", "tenantId", "payload", "remove", "note", "problem") if k in a}
     if a.get("workbookPath"):
         body["payload"] = dict(body.get("payload") or {})
@@ -1024,8 +1048,11 @@ def propose_change(a):
 
 
 @tool("update_change", "Change a draft that is not applied yet (e.g. to fix its problems). Only drafts this access "
-      "wrote.", {"id": S, "payload": {"type": "object"}, "remove": B, "note": S}, ["id"], read_only=False)
+      "wrote.", {"id": S, "payload": {"type": "object"}, "remove": B, "note": S,
+                 "payloadFile": dict(S, description="instead of `payload`: the path on this computer of a JSON file "
+                                                    "holding it; for a large one")}, ["id"], read_only=False)
 def update_change(a):
+    a = read_in(a, "payload", "payloadFile", "the payload")
     body = {k: a[k] for k in ("payload", "remove", "note") if k in a}
     return change(call("PUT", "/api/changes/%s" % quote(a["id"]), body))
 
@@ -1650,7 +1677,10 @@ def follow(runs):
             and time.monotonic() < deadline:
         time.sleep(2)
         try:
-            runs = [call("GET", "/api/scenario-runs/%s" % quote(r["id"]))
+            # each look is short, and none outlasts the time to follow by much: the tool answers in time whatever the
+            # installation is doing
+            runs = [call("GET", "/api/scenario-runs/%s" % quote(r["id"]),
+                         timeout=max(5.0, min(TIMEOUT, deadline - time.monotonic() + 10)))
                     if isinstance(r, dict) and r.get("state") == "running" and r.get("id") else r for r in runs]
         except Refused as refused:
             going = ", ".join(str(r.get("id")) for r in runs if isinstance(r, dict) and r.get("state") == "running")
@@ -2151,13 +2181,28 @@ def coverage_after(a):
 
 @tool("get_scenario_run",
       "One run of a workflow's scenarios (its id from run_scenarios or get_scenarios): how far it got (running, done, "
-      "stopped), passed or not, and for each scenario whether a person approved it, what was said, how it differs from "
-      "what was expected, the steps the case went through and the ways taken between them, each way in one line (in the "
-      "workflows it ran too), the actions it took, the reads it made (`reads`), the approvals it asked, and what it "
-      "cost. A scenario whose event opened no case ends as not opened, with why.",
+      "stopped), passed or not, what it cost, and for each scenario run so far what it came to: whether a person "
+      "approved it, passed or not, what was said, how it differs from what was expected, what it went through of what "
+      "the workflow is obliged to have checked (`covers`), and what it cost. Light enough to follow a long run with. "
+      "What happened in one scenario step by step: get_scenario_result. A scenario whose event opened no case ends as "
+      "not opened, with why.",
       {"id": S}, ["id"])
 def get_scenario_run(a):
-    return scenario_run(call("GET", "/api/scenario-runs/%s" % quote(a["id"])))
+    run = scenario_run(call("GET", "/api/scenario-runs/%s" % quote(a["id"])))
+    if isinstance(run, dict) and run.get("results"):
+        run["details"] = "get_scenario_result with this run's id and a scenario's name says what happened in it step by step"
+    return run
+
+
+@tool("get_scenario_result",
+      "What happened in one scenario of a run, step by step (the run's id from run_scenarios or get_scenario_run, the "
+      "scenario's name): what it came to and how it differs from what was expected, the steps the case went through "
+      "and the ways taken between them, each way in one line (in the workflows it ran too), the actions it took, the "
+      "reads it made (`reads`), the approvals it asked, the values it came to, what agents that handled it did, and what "
+      "it cost. Read it for a scenario that did not come out as expected, to see where the case went otherwise.",
+      {"id": dict(S, description="the run's id"), "name": dict(S, description="the scenario's name")}, ["id", "name"])
+def get_scenario_result(a):
+    return scenario_result(call("GET", "/api/scenario-runs/%s/result" % quote(a["id"]), query={"name": a["name"]}))
 
 
 @tool("stop_scenario_run",
@@ -2723,6 +2768,18 @@ SCENARIOS = {"type": "object", "description": "the workflow's scenarios shaped l
              "get_obligations]}}]}; a file: {name, contentType, and at most one of pages: [text "
              "of each page] (with unreadPages: [page numbers] for one read in part), failed: why reading it failed, "
              "neverRead: true}; with none of them it is kept as it is, not read"}
+SCENARIOS_FILE = dict(S, description="instead of `scenarios`: the path on this computer of a JSON file holding them, "
+                                     "{scenarios: [...]} as `scenarios` would be; for a large set")
+
+
+def scenarios_given(a):
+    """The arguments with the scenarios, given in them or read from the file they name."""
+    a = read_in(a, "scenarios", "scenariosFile", "the scenarios")
+    if isinstance(a.get("scenarios"), list):
+        a = dict(a, scenarios={"scenarios": a["scenarios"]})
+    if not isinstance(a.get("scenarios"), dict):
+        raise Refused("Give the scenarios: in `scenarios`, or as the path of a JSON file holding them in `scenariosFile`.")
+    return a
 
 
 def scenarios_known(a):
@@ -2768,8 +2825,9 @@ def scenarios_known(a):
            workflow=dict(S, description="the workflow's key, to check expect.covers against what it is obliged to "
                                         "have checked as it is live"),
            changeId=dict(S, description="a draft of the workflow, to check expect.covers against what it would be "
-                                        "obliged to have checked")), ["scenarios"])
+                                        "obliged to have checked"), scenariosFile=SCENARIOS_FILE))
 def check_scenarios(a):
+    a = scenarios_given(a)
     known = scenarios_known(a)
     return schema_said(build_scenarios.check(SCHEMA, a["scenarios"], known, a.get("plan")).answer(checkedNames=sorted(known)))
 
@@ -2780,9 +2838,10 @@ def check_scenarios(a):
       "propose_solution then proposes them with the workflow.",
       dict(BUILDING_CONTEXT, scenarios=SCENARIOS, workflow=dict(S, description="the workflow's key"),
            plan=dict(PLAN, description="the workflow's plan, to check that every agent it asks is named"),
-           folder=dict(S, description="the solution's folder on this computer")),
-      ["workflow", "scenarios", "folder"], read_only=False)
+           folder=dict(S, description="the solution's folder on this computer"), scenariosFile=SCENARIOS_FILE),
+      ["workflow", "folder"], read_only=False)
 def write_scenarios(a):
+    a = scenarios_given(a)
     report = build_scenarios.check(SCHEMA, a["scenarios"], scenarios_known(a), a.get("plan"))
     if not re.match(r"^[A-Za-z][A-Za-z0-9_-]*$", str(a.get("workflow") or "")):
         report.problem("workflow", "Say the workflow's key, such as orderPaid: the scenarios are kept under it")
@@ -2801,9 +2860,10 @@ def write_scenarios(a):
       {"workflow": dict(S, description="the workflow's key"), "scenarios": SCENARIOS,
        "plan": dict(PLAN, description="the workflow's plan, to check that every agent it asks is named"),
        "note": dict(S, description="why, in words the person who applies it will read"),
-       "tenantId": S},
-      ["workflow", "scenarios", "note"], read_only=False)
+       "tenantId": S, "scenariosFile": SCENARIOS_FILE},
+      ["workflow", "note"], read_only=False)
 def propose_scenarios(a):
+    a = scenarios_given(a)
     report = build_scenarios.check(SCHEMA, a["scenarios"], scenarios_known({"workflow": a.get("workflow")}), a.get("plan"))
     if report.problems:
         return schema_said(report.answer(said="Not proposed: fix the problems first."))

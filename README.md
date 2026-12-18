@@ -113,8 +113,10 @@ actions, approvals never asked and the reads made, and the run shows each read; 
 what reading them gives, and details of the installation for its run only, changing nothing; a scenario may expect an
 event to open no case, and have a person approve with values changed or take the case over from an agent; on a draft, a draft of the scenarios
 waiting beside is run with it and the change of criteria is shown), and
-shows you the run (`get_scenarios`, `get_scenario_run`): what passed, what did not and how it differs, the ways each
-case took, what it cost. It reads what a workflow is obliged to have checked, as the installation works it out
+shows you the run (`get_scenarios`, `get_scenario_run`): what passed, what did not and how it differs, what it cost,
+and for a scenario you want to look into, the ways its case took and what it met (`get_scenario_result`). A large set
+of scenarios, or a large payload of a draft, is given as the path of a JSON file on your computer (`scenariosFile` of
+`check_scenarios`, `write_scenarios` and `propose_scenarios`; `payloadFile` of `propose_change` and `update_change`). It reads what a workflow is obliged to have checked, as the installation works it out
 (`get_obligations`), aims the scenarios at what is not checked yet (`expect.covers`), and says how much is left: a
 workflow or solution it proposes is not presented as ready, and a draft is not applied, while a situation that holds a
 change back is not checked, unless you still want it live after seeing them. Marking a situation as one only a live
