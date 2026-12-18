@@ -494,35 +494,69 @@ class Scenarios(unittest.TestCase):
             server.propose_change({"kind": "workflow", "target": "w", "note": "why", "payloadFile": payload})
         self.assertEqual(called.call_args.args[2]["payload"], {"shadow": True})
 
-    def test_approving_is_sent_as_said_and_a_token_is_told_who_may(self):
+    def test_approving_passes_on_the_persons_words_and_the_wording_they_were_shown(self):
+        wording = {"a": "d-a", "b": "d-b"}
+
         def call(method, path, body=None, query=None):
             if method == "GET":
-                return {"each": [{"name": "a", "digest": "d-a"}, {"name": "b", "digest": "d-b"}]}
+                return {"workflow": "w", "each": [{"name": n, "digest": d} for n, d in wording.items()]}
             return {"a": {"by": "Ann"}}
-        with mock.patch.object(server, "call", side_effect=call) as called:
-            server.approve_scenarios({"workflow": "w", "approve": ["a"]})
-        self.assertEqual(called.call_args.args, ("POST", "/api/case-types/w/scenarios/approval",
-                                                 {"approve": ["a"], "seen": {"a": "d-a"}}))
-        with mock.patch.object(server, "call", side_effect=call):
+        asked = {"workflow": "w", "approve": ["a"], "userWords": " Yes, I approve “a” "}
+        with mock.patch.dict(server.SHOWN_WORDING, clear=True), mock.patch.object(server, "call", side_effect=call) as called:
+            server.approve_scenarios(asked)
+            self.assertEqual(called.call_args.args, ("POST", "/api/case-types/w/scenarios/approval",
+                                                     {"approve": ["a"], "seen": {"a": "d-a"},
+                                                      "userWords": "Yes, I approve “a”"}))
+            server.get_scenarios({"workflow": "w"})
+            wording["a"] = "d-a-reworded"
+            server.approve_scenarios(asked)
+            self.assertEqual(called.call_args.args[2]["seen"], {"a": "d-a"}, "the wording shown, not the one since")
             with self.assertRaises(server.Refused) as refused:
-                server.approve_scenarios({"workflow": "w", "approve": ["c"]})
+                server.approve_scenarios({"workflow": "w", "approve": ["c"], "userWords": "yes"})
         self.assertIn("no scenario called “c”", str(refused.exception))
+        with self.assertRaises(server.Refused):
+            server.approve_scenarios({"workflow": "w", "userWords": "yes"})
+
+    def test_nothing_is_approved_without_the_persons_words(self):
+        with mock.patch.object(server, "call") as called:
+            for words in (None, "", "  ", True):
+                with self.assertRaises(server.Refused) as refused:
+                    server.approve_scenarios({"workflow": "w", "approve": ["a"], "userWords": words})
+                self.assertIn("user's own words", str(refused.exception))
+            said = server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+                "name": "approve_scenarios", "arguments": {"workflow": "w", "approve": ["a"]}}})
+        self.assertTrue(said["isError"])
+        self.assertIn("userWords", said["content"][0]["text"])
+        called.assert_not_called()
+
+    def test_a_token_that_may_not_approve_gets_the_link_for_the_person(self):
         rights = {"approve": {"role": "Approves scenarios", "people": ["Ann Lee"], "said": "Ann Lee"},
                   "applyDespite": {"role": "Applies changes despite scenarios", "people": [],
                                    "said": "anybody who sets the installation up"}}
-        refusal = server.Refused("an agent may suggest scenarios, not approve them", 403, {})
-        with self.installation([refusal], rights=rights, told={"each": [{"name": "a", "digest": "d-a"}]}):
-            with self.assertRaises(server.Refused) as refused:
-                server.approve_scenarios({"workflow": "w", "approve": ["a"]})
-        self.assertIn("Nothing was changed", str(refused.exception))
-        self.assertIn("Ann Lee may", str(refused.exception))
-        with self.installation([refusal], rights=rights):
-            with self.assertRaises(server.Refused) as refused:
-                server.approve_scenarios({"workflow": "w", "withdraw": ["a"], "reason": "the rule changed"})
-        self.assertIn("anybody who sets the installation up may", str(refused.exception))
-        self.assertNotIn("Nobody", str(refused.exception))
-        with self.assertRaises(server.Refused):
-            server.approve_scenarios({"workflow": "w"})
+
+        def refusal(answer, asked):
+            refused_with = server.Refused("this access may not approve scenarios", 403, answer)
+            with mock.patch.dict(os.environ, {"AGENTRIC_OS_URL": "https://ops.example.com/", "AGENTRIC_OS_TOKEN": "aos_test"}), \
+                    self.installation([refused_with], rights=rights, told={"each": [{"name": "a", "digest": "d-a"}]}):
+                with self.assertRaises(server.Refused) as refused:
+                    server.approve_scenarios(dict({"workflow": "w", "userWords": "Yes, approve a"}, **asked))
+            return str(refused.exception)
+        said = refusal({"approveAt": "/workflows/w?approve=a%20b"}, {"approve": ["a"]})
+        self.assertIn("Nothing was approved", said)
+        self.assertIn(" https://ops.example.com/workflows/w?approve=a%20b;", said)
+        self.assertIn("Ann Lee may", said)
+        self.assertIn("An administrator of the installation may instead give this access the right", said)
+        self.assertIn("The installation said: this access may not approve scenarios", said)
+        for elsewhere in (None, "//evil.example.com/x", "https://evil.example.com/x", ".evil.example.com/x", "/\\evil.example.com"):
+            said = refusal({"approveAt": elsewhere}, {"approve": ["a"]})
+            self.assertNotIn("http", said)
+            self.assertIn("in the Control Center on the workflow's scenarios; Ann Lee may", said)
+        said = refusal({}, {"withdraw": ["a"], "reason": "the rule changed"})
+        self.assertIn("only a person can take an approval back, in the Control Center", said)
+        self.assertIn("anybody who sets the installation up may", said)
+        self.assertNotIn("Nobody", said)
+        said = refusal({}, {"approve": ["a"], "withdraw": ["b"], "reason": "the rule changed"})
+        self.assertIn("send the approvals on their own", said)
 
     def test_taking_an_approval_back_needs_a_reason(self):
         with mock.patch.object(server, "call", return_value={}) as called:

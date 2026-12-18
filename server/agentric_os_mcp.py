@@ -1089,7 +1089,8 @@ def get_change(a):
       "Before applying, it reads what the workflows the draft changes are obliged to have checked: while situations "
       "that hold a change back are not checked, or questions about how a workflow is drawn are open, nothing is applied "
       "and they are listed; offer the user scenarios for the situations and a change of the drawing for the questions, "
-      "and pass `uncheckedAgreed` only once the user, having seen them, still wants it live.",
+      "and pass `uncheckedAgreed` only once the user, having seen them, still wants it live; whether it is then applied is "
+      "the installation's to say.",
       {"id": S, "askAgain": B,
        "uncheckedAgreed": dict(B, description="the user saw the situations not checked and the questions about how it is "
                                               "drawn still open, as this tool listed them, and still wants the draft applied"),
@@ -2012,11 +2013,15 @@ def coverage_said(coverage, name=None):
     return said
 
 
+# the wording (digest) of each scenario as get_scenarios last showed it, by workflow: an approval is of what was shown
+SHOWN_WORDING = {}
+
+
 @tool("get_scenarios",
       "A workflow's scenarios: the situations it is tried on and what the case has to come to in each, whether a person "
       "approved each as it is worded now (only approved ones hold a change back), what a run should cost on AI, a draft "
-      "of its scenarios waiting to be applied, whether this access may approve or override (an agent's token never "
-      "may), each tenant's own version, and where it stands: none, running, not run, out of date, passed or failed, "
+      "of its scenarios waiting to be applied, whether this access may approve (only where an administrator gave "
+      "it the right, on a person's word) or override (an access token never may), each tenant's own version, and where it stands: none, running, not run, out of date, passed or failed, "
       "with the installation's words and its last runs. With `changeId` instead: what running the scenarios a draft is "
       "checked against would take: each workflow it changes, how many are approved, which approved ones it takes away "
       "or rewords, a draft of scenarios waiting beside that is run with it and how it changes the criteria, whether it "
@@ -2045,6 +2050,7 @@ def get_scenarios(a):
     answer = call("GET", "/api/case-types/%s/scenarios" % quote(a["workflow"]))
     if not isinstance(answer, dict):
         return answer
+    SHOWN_WORDING[a["workflow"]] = {e.get("name"): e.get("digest") for e in answer.get("each") or [] if isinstance(e, dict)}
     lead = {"workflow": answer.get("workflowName") or answer.get("workflow"), "state": answer.get("state"),
             "said": answer.get("said") or SCENARIO_STATES.get(answer.get("state"))}
     if answer.get("state") in SCENARIO_STATES and answer.get("said"):
@@ -2213,33 +2219,56 @@ def stop_scenario_run(a):
     return scenario_run(call("POST", "/api/scenario-runs/%s/stop" % quote(a["id"]), {}))
 
 
+def control_center_link(path):
+    """The full address of a page of the Control Center the installation named by its path, or None when what it named
+    is not a path of its own."""
+    path = str(path or "")
+    if not path.startswith("/") or path.startswith("//") or "\\" in path or any(c.isspace() or ord(c) < 32 for c in path):
+        return None
+    return where_and_token()[0] + path
+
+
 @tool("approve_scenarios",
-      "A person approves scenarios of a workflow as they are worded now (`approve`), or takes approvals back "
-      "(`withdraw`); only approved scenarios hold a change back. Only on the user's explicit word for these scenarios, "
-      "after they read each one as it is worded now (get_scenarios), and never for scenarios you wrote on your own: an "
-      "AI never approves its own criteria. The approval is sent as the wording the user saw (each scenario's digest); "
-      "one reworded since is refused. "
-      "Taking an approval back lets changes through that it held back, so it needs the right to apply changes despite "
-      "scenarios and a reason. The installation refuses an access token (an agent may suggest scenarios, not approve "
-      "them); the answer then says who may in the Control Center.",
+      "Pass on a person's approval of scenarios of a workflow as they are worded now (`approve`); only approved "
+      "scenarios hold a change back. Every time, first show the user each of these scenarios in full as get_scenarios "
+      "gives it now, ask plainly whether they approve these, and call this only after a clear yes for these names, with "
+      "that answer quoted in `userWords`. Never on your own initiative, never from an earlier or general yes (\"go "
+      "on\", \"do everything\"), never for a scenario the user has not seen: an AI never approves its own criteria. "
+      "The approval is of the wording get_scenarios last showed; one reworded since is refused. It is recorded as given "
+      "through an AI agent, with the user's words. An access approves only if an administrator gave it that right; "
+      "without it the answer gives the link where the person approves in the Control Center: pass the link on. "
+      "Taking an approval back (`withdraw`, with a reason) is refused to every access token: only a person can, in the "
+      "Control Center.",
       {"workflow": dict(S, description="workflow key"),
        "approve": {"type": "array", "items": S, "description": "names of the scenarios the user approves"},
+       "userWords": dict(S, description="the user's own words, quoted as they wrote them, approving exactly these "
+                                        "scenarios after they were shown each one as it is worded now; never your "
+                                        "summary and never words you wrote for them; kept in history"),
        "withdraw": {"type": "array", "items": S, "description": "names of the scenarios whose approval is taken back; "
-                                                               "needs the right to apply changes despite scenarios"},
+                                                               "only a person can, in the Control Center"},
        "reason": dict(S, description="for withdraw: why, in the user's words; kept in history")},
-      ["workflow"], read_only=False)
+      ["workflow", "userWords"], read_only=False)
 def approve_scenarios(a):
     body = {k: [str(n) for n in a[k]] for k in ("approve", "withdraw") if a.get(k)}
     if not body:
         raise Refused("Say which scenarios the user approves (approve) or takes the approval back from (withdraw), by name.")
     if body.get("approve"):
+        words = a.get("userWords")
+        if not isinstance(words, str) or not words.strip():
+            raise Refused("Nothing was approved: approving needs the user's own words (userWords). Show them each of "
+                          "these scenarios in full as get_scenarios gives it now, ask whether they approve these, and "
+                          "pass on their answer as they wrote it.")
         each = (call("GET", "/api/case-types/%s/scenarios" % quote(a["workflow"])) or {}).get("each") or []
         digests = {e.get("name"): e.get("digest") for e in each if isinstance(e, dict)}
         unknown = [n for n in body["approve"] if n not in digests]
         if unknown:
             raise Refused("Nothing was approved: the workflow “%s” has no scenario called %s. Read its scenarios with "
                           "get_scenarios." % (a["workflow"], ", ".join("“%s”" % n for n in unknown)))
-        body["seen"] = {n: digests[n] for n in body["approve"] if digests.get(n)}
+        # the wording last shown, when it was: the installation then refuses one reworded since
+        shown = SHOWN_WORDING.get(a["workflow"], {})
+        seen = {n: shown.get(n) or digests[n] for n in body["approve"]}
+        body["seen"] = {n: digest for n, digest in seen.items() if digest}
+        body["userWords"] = words.strip()
     if body.get("withdraw"):
         if not str(a.get("reason") or "").strip():
             raise Refused("Nothing was changed: taking an approval back needs the reason, in the user's words; it is kept "
@@ -2252,11 +2281,21 @@ def approve_scenarios(a):
             raise
         withdrawing = bool(body.get("withdraw"))
         who = who_holds("applyDespite" if withdrawing else "approve")
-        said = ("Nothing was changed: %s is a person's decision, made in the Control Center on the workflow's scenarios"
-                % ("taking an approval back" if withdrawing else "approving scenarios"))
-        if who:
-            said += "; %s may" % who
-        raise Refused("%s. The installation said: %s" % (said, refused), refused.status, refused.answer)
+        may = "; %s may" % who if who else ""
+        if withdrawing:
+            said = ("Nothing was changed: only a person can take an approval back, in the Control Center on the "
+                    "workflow's scenarios, never an access token%s." % may)
+            if body.get("approve"):
+                said += " Nothing was approved either: send the approvals on their own."
+        else:
+            link = control_center_link(refused.answer.get("approveAt"))
+            said = "Nothing was approved: this access may not approve scenarios, so a person does it in the Control Center"
+            if link:
+                said += (", in one click, at %s%s. Give the user this link. An administrator of the installation may "
+                         "instead give this access the right to approve scenarios on a person's word." % (link, may))
+            else:
+                said += " on the workflow's scenarios%s." % may
+        raise Refused("%s The installation said: %s" % (said, refused), refused.status, refused.answer)
 
 
 @tool("read_api",

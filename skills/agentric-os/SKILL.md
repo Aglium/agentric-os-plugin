@@ -215,14 +215,23 @@ that matter, before it goes live. So every new workflow and every change of one 
      intended is a person's decision, never yours: an access token is refused. Somebody with the right “Applies
      changes despite scenarios” does it in the Control Center, saying why; name who.
    `check_scenarios` until `ready`, then `propose_scenarios` (or `write_scenarios` into a solution).
-   Scenarios you write are suggestions: only scenarios a person approved hold a change back. The user, or whoever
-   holds the role “Approves scenarios”, reads each one and approves it in the Control Center (or `approve_scenarios`,
-   only on their explicit word for those names). You never approve criteria you wrote yourself, and the installation
-   refuses an access token that tries. Scenarios that come installed with a solution or a configuration archive arrive
+   Scenarios you write are suggestions: only scenarios a person approved hold a change back. You never approve criteria
+   yourself. **Approving needs the person's explicit word, every time:**
+   - Show the user each scenario in full as it is worded now (`get_scenarios`): what starts the case, what the systems
+     and people answer, what must and must never come of it. A list of names or a summary is not enough.
+   - Ask plainly whether they approve these scenarios, naming them, and wait for the answer.
+   - Only after a clear yes for those names, call `approve_scenarios` with those names alone and their answer, quoted as
+     they wrote it, in `userWords`. If they approve some, pass only those. An unclear answer is not a yes: ask again.
+   - Never on your own initiative, never from an earlier yes or a general one (“go on”, “do it all”, approving the
+     criteria before they were written as scenarios, agreeing to apply a draft), and never for a scenario the user has
+     not seen. A scenario reworded since is shown and asked about again.
+   - If this access may not approve, the answer gives a link: pass it on as it is, so that the user, or whoever holds the
+     role “Approves scenarios”, reads the scenarios and approves them in the Control Center in one click. An administrator
+     may instead give the access the right to approve on a person's word; say so, and do not press for it.
+   Scenarios that come installed with a solution or a configuration archive arrive
    approved, on purpose (whoever ships them vouches for them); proposed as drafts, they wait for a person. Taking an
-   approval back lets changes through, so it needs the right to apply changes despite scenarios and a reason. An
-   approval is of the wording the person saw: show the user each scenario as `get_scenarios` gives it now, and
-   approve only those names, on their word; one reworded since is refused.
+   approval back lets changes through, so only a person can do it, in the Control Center, with the right to apply
+   changes despite scenarios and a reason: an access token is always refused.
 4. **Build the workflow** with the builders (`check_workflow_plan`, then `propose_workflow` or `write_workflow`).
    Offline the plan check refuses what the installation would refuse to publish (a value read before anything sets
    it, a connection's value no step reads, a detail a read's declared answer does not have) and warns of a value set
@@ -255,7 +264,11 @@ that matter, before it goes live. So every new workflow and every change of one 
    checked is left not checked (`apply_change`). `propose_workflow`, `propose_solution` and `propose_change` say how
    many situations are still not checked (`notReady`), and `apply_change` applies nothing while some are: show the
    user the list and offer to write scenarios for them; only if they still want it live, having seen them, pass
-   `uncheckedAgreed: true`. With approved scenarios that passed, the installation holds such a change back itself. Switching a workflow
+   `uncheckedAgreed: true`. Whether it is then applied is the installation's to say: with approved scenarios that
+   passed, it holds such a change back itself. Apart from that, the program you run in (Claude Code, for example) may
+   ask the user to allow the call of the tool, or not let it through: that is the program's own permission, not a refusal
+   of the installation. Say which of the two it was; the user allows the call in that program, not in the Control
+   Center, and you do not look for a way around it. Switching a workflow
    from Test run to Live is a change like any other and is held back the same way: the refusal names who may apply it
    anyway, with a reason (`despite`). A workflow with no
    approved scenarios goes live with a warning that nothing checked the change (`tellTheUser` in the answer): tell
@@ -418,7 +431,9 @@ Fix every problem a check gives; do not work around one. A problem names where i
   sets them in the Control Center.
 - Approving an action that touches a real system (`decide_approval`), answering an agent's question (`answer_question`) and retrying a case act for real. Do them only when
   the user asks for that specific one.
-- Approving scenarios is refused to an access token: an agent suggests scenarios, a person approves them.
+- Approving scenarios is refused to an access token without the right to approve them: pass on the link in the answer,
+  where a person approves in the Control Center. With the right, approve only on the person's explicit word for those
+  scenarios, quoted. Taking an approval back is refused to every access token.
 - Marking a situation as one only a live run can show, or a question about how a workflow is drawn as intended, is
   refused to an access token: a person with the right does it in the Control Center, saying why.
 - Applying a draft whose approved scenarios did not pass is refused, and applying it anyway (`despite`) is refused to

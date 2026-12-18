@@ -127,9 +127,13 @@ change that answers each; they hold a change back the same way, and only a perso
 It says what a run should cost before starting it, and starts one that costs money, or whose cost nobody can tell,
 only once you agree; a run goes on in the background, and the agent follows it or stops it (`stop_scenario_run`).
 Scenarios the agent writes are suggestions: only those a person approved hold a change back, and the agent never
-approves them itself (`approve_scenarios` only sends your own approval, and the installation refuses an access token).
+approves them on its own. It shows you each one in full and asks; `approve_scenarios` then passes your approval on with
+your own words quoted, and the installation records it as given through an AI agent. This works only where an
+administrator gave the access the right to approve scenarios; otherwise the agent gives you a link to approve them in the
+Control Center in one click.
 Scenarios installed with a solution or a configuration archive arrive approved, on purpose; taking an approval back
-needs the right to apply changes despite scenarios and a reason. Switching a workflow from Test run to Live is held
+is done by a person in the Control Center, with the right to apply changes despite scenarios and a reason, never with an
+access token. Switching a workflow from Test run to Live is held
 back like any other change. The installation applies a draft of a workflow only once its approved scenarios have passed
 on exactly that version, and a refusal names who may apply it anyway (`apply_change` with `despite`, a reason kept in
 history); an access token never can. A change of a workflow with no approved scenarios goes live with a warning that
@@ -165,7 +169,10 @@ It finds the cases of one subject (an order, a company, a claim) by its type and
 For a case an agent handles towards a goal, it reads how the agent is handling it (each move, why, what came of it
 and what it cost), sees the questions such agents ask employees, and answers one on your word.
 
-What the agent may do is decided by the installation, from the rights of the access. Sign-in details of connections
+What the agent may do is decided by the installation, from the rights of the access: whether a draft goes live with
+situations not checked that you agreed to (`uncheckedAgreed`) is also its to allow. The program the agent runs in may
+ask you as well: Claude Code, for example, may want you to allow the call of a tool such as `apply_change`. That is the
+program's own permission, set in that program; the installation neither asks for it nor knows of it. Sign-in details of connections
 are never available to it. A revoked or expired token stops working at once.
 
 ## Building without the installation
