@@ -146,7 +146,7 @@
       "goneThroughWhen": "the run ends with no case opened"
     }
   ],
-  "calledWorkflows": "A step that runs another workflow (callActivity) brings in that workflow's obligations, and those of the workflows it runs. A step that names the workflow by a value of the case brings in each workflow a table of rules of the workflow may answer with; when none can be told, the obligations of the workflows it may run are not counted, and that is said.",
+  "calledWorkflows": "A step that runs another workflow (callActivity) brings in that workflow's obligations, and those of the workflows it runs. A step that names the workflow by a value of the case brings in each workflow a table of rules of the workflow may answer with; when none can be told, the obligations of the workflows it may run are not counted, and that is said. What is drawn only after a step that runs a workflow that always concludes (a conclude or escalate step on every way to its ends) is not counted, its end included: the case ends with that workflow, so no case comes to it.",
   "covered": "By an approved scenario that passed in the last run on exactly what is judged and says how the case ends (expect.ends or expect.outcome). A scenario may also name in expect.covers the obligations it is meant to go through: its run does not pass when it misses one.",
   "liveOnly": "A person who may make changes live despite scenarios marks an obligation as one only a live run can show, saying why: POST /api/case-types/{key}/obligations/live-only. The history keeps it. A mark is counted apart and never as gone through; an obligation that is gone loses its mark."
 }

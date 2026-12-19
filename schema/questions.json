@@ -88,7 +88,7 @@
     {
       "kind": "givingUpGoesOn",
       "detail": "the outcome whose way giving up takes",
-      "reads": "A step that asks an agent (runAgent) with no way out for its unusual situation, where its giving up (the outcome ESCALATE, its claims empty) takes the same way as one of the outcomes it may answer.",
+      "reads": "A step that asks an agent (runAgent) with no way out for its unusual situation, where its giving up (the outcome ESCALATE, its claims empty) takes the same way as one of the outcomes it may answer. Gateways that only bring ways together after the step, such as the one agents asked at once meet at, are looked past.",
       "effect": "held",
       "attachesTo": ["agent"],
       "said": "If the agent “Find the statements” gives up, the case takes the way of “not an annual report”."
