@@ -5,6 +5,8 @@ does adds a line under Unreleased in the same commit (see AGENTS.md).
 
 ## Unreleased
 
+## 0.4.3 — 2026-12-19
+
 - The schema the plugin carries says what the installation now counts as to be checked: what is drawn only after a workflow that always concludes the case is not asked for, and an agent's giving up is looked for past the gateway where agents asked at once meet.
 
 - Scenarios may be approved through the agent, on the person's explicit word. `approve_scenarios` needs the person's own words (`userWords`), quoted, approving exactly these scenarios after each was shown as it is worded now; it sends them with the wording `get_scenarios` last showed, so a scenario reworded since is refused. An access without the right to approve gets the full link where a person approves in the Control Center in one click, and is told that an administrator may give it the right. Taking an approval back stays a person's, in the Control Center. The skill requires showing each scenario in full and a clear yes for those names every time, and it and the README tell the installation's refusal to apply (`uncheckedAgreed`) from the permission a program such as Claude Code asks for before a tool is called. **Needs:** `agentric-os` e86171c (the right `approveScenarios` of an access).
