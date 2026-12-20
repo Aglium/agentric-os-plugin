@@ -830,9 +830,48 @@ def take_over_case(a):
     return call("POST", "/api/cases/%s/take-over" % quote(a["caseId"]), body)
 
 
-@tool("list_approvals", "Actions in connected systems waiting for a person's decision, each with the reason given.")
+@tool("list_approvals",
+      "Actions in connected systems waiting for a person's decision, each with the reason given. One asked for again "
+      "(its case started again from a step, its step tried again, or a value corrected) says first what came before "
+      "(`asked before`): whether the same step's action went out already, done or not known whether done, so that "
+      "approving this one may do it twice (tell the user that whole, before anything else, and to look in the other "
+      "system first); which values were corrected since, by whom and why; and who had approved the one that never "
+      "went out.")
 def list_approvals(a):
-    return call("GET", "/api/approvals")
+    answer = call("GET", "/api/approvals")
+    if not isinstance(answer, list):
+        return answer
+    return [approval_said(x) for x in answer]
+
+
+def approval_said(approval):
+    """One action waiting for a decision, with what came before it (before) said first: what may be done twice, then
+    what changed since it was last asked and who had approved it."""
+    before = approval.get("before") if isinstance(approval, dict) else None
+    if not isinstance(before, dict):
+        return approval
+    said = []
+    if before.get("wentWords"):
+        said.append(before["wentWords"])
+    elif before.get("went"):
+        said.append("An action of the same step went out before: it may be done twice; look in the other system first.")
+    changes = [c for c in before.get("changes") or [] if isinstance(c, dict)]
+    if changes:
+        parts = []
+        for c in changes:
+            one = "“%s” %s → %s" % (c.get("name"), json.dumps(c.get("from"), ensure_ascii=False),
+                                   json.dumps(c.get("to"), ensure_ascii=False))
+            if c.get("byName") or c.get("by"):
+                one += ", corrected by %s" % (c.get("byName") or c.get("by")) + (" (%s)" % c["reason"] if c.get("reason") else "")
+            else:
+                one += ", as it is now"
+            parts.append(one)
+        said.append("Since it was last asked: " + "; ".join(parts) + ".")
+    if before.get("approvedByName") or before.get("approvedBy"):
+        said.append("%s had approved it as it was; it did not go out." % (before.get("approvedByName") or before["approvedBy"]))
+        if not changes:
+            said.append("Its values are the same: the rules now ask somebody else to decide it.")
+    return dict({"asked before": " ".join(said)}, **approval) if said else approval
 
 
 @tool("list_case_files",
@@ -906,7 +945,10 @@ def retry_case(a):
       "Approve or decline an action waiting for a decision. Approving lets it act in the connected system for real. "
       "To approve with some of its values changed, give them in `arguments` (only values the action has; the "
       "approval rules judge it again) and say why in `reason`, one line: it is kept with the case and with each value "
-      "changed. Only on the user's explicit word. Needs the right to work with cases.",
+      "changed. Only on the user's explicit word. When list_approvals says it was asked before and the same step's "
+      "action went out already, tell the user that first: approving may do it twice. Approving one that was open while "
+      "a value was corrected does not send it; the one asked in its place appears in a few seconds. Needs the right to "
+      "work with cases.",
       {"commandId": S, "approved": B,
        "arguments": {"type": "object", "description": "values of the action changed before approving, by name"},
        "reason": dict(S, description="why the values were changed, one line of up to 300 characters")},
@@ -1210,8 +1252,19 @@ def held_by_said(held_by, change_id=None):
             why.append("%d question%s about how it is drawn still open" % (questions, "" if questions == 1 else "s"))
             todo.append("change the drawing so they no longer arise, or have a person with the right say in the "
                         "Control Center that they are as intended, and why")
+        lines = [str(n) for n in h.get("data") or []]
+        if lines:
+            why.append("what a person confirmed about its data (%s), which the change breaks, or takes away or rewords "
+                       "without a person's confirmation" % ", ".join("“%s”" % n for n in lines))
+            todo.append("get_data with changeId %s says how each line stands: change the workflow so that the case does "
+                        "what the line says, or, for a line reworded or taken away, a person confirms that in the Control "
+                        "Center, on the workflow's data (no access token can)" % (change_id or "of the draft"))
         if why:
             parts.append("“%s” is held back by %s: %s" % (name, " and ".join(why), "; ".join(todo)))
+        else:
+            parts.append("“%s” is held back as the installation says above, such as by a rule every case keeps that the "
+                         "change breaks: get_data with changeId %s shows the rules and the lines about its data, each with "
+                         "why; change the workflow so that they hold" % (name, change_id or "of the draft"))
     return "Not ready to go live: " + ". ".join(parts) if parts else ""
 
 
@@ -1613,6 +1666,8 @@ def scenario_result(result):
         lead["steps"] = steps_said(result["steps"])
     if isinstance(result.get("without"), list):
         lead["withoutAValue"] = without_said(lead.pop("without"))
+    if isinstance(result.get("rules"), list):
+        lead["rules"] = rules_said(result["rules"])
     return lead
 
 
@@ -2069,6 +2124,210 @@ def with_obligations(draft):
     return draft
 
 
+# --- what the owner says about a workflow's data, and the five rules every case keeps ------------------------
+
+RULES_NOT_SEEN = [
+    "Two different final answers from two different steps: they are taken as an acknowledgement and the answer.",
+    "A message the connection never passed on, one delivered twice, an answer that went to the wrong chat inside the "
+    "connection, a refusal reported as success: only the connection's own check against a stand-in of its system "
+    "shows these, once it was run.",
+    "Anything that needs reading what was said, such as a client told that a manager has it while nobody got it.",
+    "A note to the business's own people sent through a channel breaks “The answer goes to whoever asked”: send it "
+    "through a connection that is not the asker's channel."]
+
+
+def rules_said(rules):
+    """The five rules every case keeps as runs showed them, in words: the broken ones first with why and the scenario
+    that showed it, then those not shown, then how many hold and which do not apply; None when there are none."""
+    rules = [r for r in rules or [] if isinstance(r, dict)]
+    if not rules:
+        return None
+    said = {}
+    for verdict, key in (("broken", "broken"), ("not shown", "notShown")):
+        of = [r for r in rules if r.get("verdict") == verdict]
+        if of:
+            said[key] = [dict({"rule": r.get("name") or r.get("rule"), "why": r.get("said")},
+                              **({"scenario": r["scenario"]} if r.get("scenario") else {})) for r in of]
+    holds = [r.get("name") or r.get("rule") for r in rules if r.get("verdict") == "holds"]
+    if holds:
+        said["holds"] = "%d of %d: %s" % (len(holds), len(rules), ", ".join(holds))
+    apart = [r.get("name") or r.get("rule") for r in rules if r.get("verdict") == "does not apply"]
+    if apart:
+        said["doesNotApply"] = apart
+    return said
+
+
+def data_said(w):
+    """What the owner says about one workflow's data and how it stands, from what the installation gives (WorkflowData):
+    its one answer, the five rules, then the lines broken first, then the values nobody answered for, by step."""
+    if not isinstance(w, dict):
+        return w
+    lead = {"workflow": w.get("workflowName") or w.get("workflow"), "ready": w.get("ready"), "said": w.get("said")}
+    if w.get("tenantId"):
+        lead["tenantId"] = w["tenantId"]
+    if not w.get("at"):
+        lead["run"] = "its scenarios were not run on it: run them (run_scenarios) to see how each line and rule stands"
+    lead["rules"] = rules_said(w.get("rules")) or "Run the scenarios to see these: none was run on it since the rules came."
+    order = {"broken": 0, "not shown": 1, "undecided": 2, "holds": 3}
+    lines = []
+    for line in sorted((x for x in w.get("lines") or [] if isinstance(x, dict)), key=lambda x: order.get(x.get("verdict"), 4)):
+        one = {"name": line.get("name"), "answer": line.get("answerSaid") or build_data.answer_said(line),
+               "verdict": line.get("verdict")}
+        for k in ("why", "toSettle"):
+            if line.get(k):
+                one[k] = line[k]
+        confirmed = line.get("confirmed")
+        one["confirmed"] = ("by %s" % (confirmed.get("name") or confirmed.get("by"))) if isinstance(confirmed, dict) else \
+            "no: a person confirms it in the Control Center"
+        if line.get("verdict") not in ("holds", None):
+            shown = [s for s in line.get("shown") or [] if isinstance(s, dict) and s.get("verdict") != "holds"]
+            if shown:
+                one["values"] = [{k: s[k] for k in ("name", "stepName", "verdict", "said", "scenario") if s.get(k)}
+                                 for s in shown]
+        lines.append(one)
+    lead["lines"] = lines
+    undecided = {}
+    for v in w.get("undecidedValues") or []:
+        if isinstance(v, dict):
+            undecided.setdefault(v.get("stepName") or v.get("step"), []).append(v.get("name") or v.get("value"))
+    if undecided:
+        lead["undecidedValues"] = [{"step": s, "values": vs} for s, vs in undecided.items()]
+    lead["counts"] = {k: w[k] for k in ("total", "confirmedLines", "holds", "broken", "notShown", "undecided") if k in w}
+    return lead
+
+
+DATA_CONFIRMED_BY_PEOPLE = ("Only a person confirms a line, in the Control Center on the workflow's data, with the right to "
+                            "approve scenarios; an access token never can, not even on the person's word. Show the person "
+                            "each line as it is worded and send them there.")
+
+
+def data_brief(a):
+    """How the data and the five rules stand, in short, for a workflow (a) or the workflows a draft changes; None when
+    the installation cannot say."""
+    try:
+        if a.get("changeId"):
+            told = call("GET", "/api/changes/%s/data" % quote(a["changeId"]))
+            workflows = [w for w in (told or {}).get("workflows") or [] if isinstance(w, dict)]
+        elif a.get("workflow"):
+            workflows = [call("GET", "/api/case-types/%s/data" % quote(a["workflow"]))]
+        else:
+            return None
+    except Refused:
+        return None
+    brief = []
+    for w in workflows:
+        if not isinstance(w, dict):
+            continue
+        one = {"workflow": w.get("workflowName") or w.get("workflow"), "ready": w.get("ready"), "said": w.get("said")}
+        broken = [x.get("name") for x in w.get("lines") or [] if isinstance(x, dict) and x.get("verdict") == "broken"]
+        if broken:
+            one["linesBroken"] = broken
+        rules = rules_said(w.get("rules"))
+        if rules and rules.get("broken"):
+            one["rulesBroken"] = rules["broken"]
+        brief.append(one)
+    return brief or None
+
+
+@tool("get_data",
+      "What the owner says about a workflow's data, and whether it holds: each line (a name in the owner's words, the "
+      "values it is about, and its answer: required, may be replaced and by what, does not matter, or undecided), "
+      "whether a person confirmed it as it is worded, its verdict from the last run of the scenarios (holds, broken, not "
+      "shown, undecided) with why and what is left to settle; the values the workflow depends on that no line is about; "
+      "and the five rules every case keeps (no request is lost, at most one answer, the answer goes to whoever asked, "
+      "“done” only after confirmation, nothing goes out without the approval it needs), each holds, broken, not shown "
+      "or does not apply, with why and the scenario that showed it. With `changeId`: the same as it would hold on the "
+      "draft. Nothing is run. Lines are proposed with propose_data; only a person confirms them, on the screen.",
+      {"workflow": dict(S, description="workflow key, as it is live"), "changeId": S})
+def get_data(a):
+    if a.get("changeId"):
+        answer = call("GET", "/api/changes/%s/data" % quote(a["changeId"]))
+        workflows = [w for w in (answer or {}).get("workflows") or [] if isinstance(w, dict)]
+        lead = {"workflows": [data_said(w) for w in workflows] if workflows else
+                "The draft changes no workflow's data, or its scenarios were not run on it."}
+    elif a.get("workflow"):
+        lead = data_said(call("GET", "/api/case-types/%s/data" % quote(a["workflow"])))
+    else:
+        raise Refused("Say which workflow (workflow), or which draft (changeId).")
+    if isinstance(lead, dict):
+        lead["confirming"] = DATA_CONFIRMED_BY_PEOPLE
+        lead["rulesCannotSee"] = RULES_NOT_SEEN
+    return lead
+
+
+DATA = {"type": "object", "description": "what the owner says about the workflow's data, shaped like data.schema.json: "
+        "{data: [{name: in the owner's words, answer: required | mayBeReplaced | doesNotMatter (left out: undecided), "
+        "by: with mayBeReplaced only, {words: the owner's words, and one of value: a fixed value, from: "
+        "<workflow>/<step>/<value>, leftOut: true}, values: [{step: <workflow>/<step> that gives them, values: [names "
+        "in what the step gives, or * for its whole answer], called: what the workflow calls them when it tells a "
+        "person}]}]}; a value is in one line only"}
+DATA_FILE = dict(S, description="instead of `data`: the path on this computer of a JSON file holding {data: [...]}")
+
+
+def data_given(a):
+    a = read_in(a, "data", "dataFile", "the lines about the data")
+    if isinstance(a.get("data"), list):
+        a = dict(a, data={"data": a["data"]})
+    if not isinstance(a.get("data"), dict):
+        raise Refused("Give the lines about the data: in `data`, or as the path of a JSON file holding them in `dataFile`.")
+    return a
+
+
+@tool("check_data",
+      "Check the lines about a workflow's data before they are written or proposed: against the schema, each line "
+      "with a name of its own, each value in one line only, a replacement said as one thing (a fixed value, another "
+      "value, or the part left out), and what is left for the owner: a line with no answer, or one whose replacement "
+      "is only in words (it can be seen broken, never shown to hold). Ask the owner what is right without each value "
+      "the workflow depends on (get_data lists those no line is about); you may propose an answer, they decide.",
+      {"workflow": dict(S, description="the workflow's process key, to check the steps named"), "data": DATA,
+       "dataFile": DATA_FILE})
+def check_data(a):
+    a = data_given(a)
+    return schema_said(build_data.check(SCHEMA, a["data"], a.get("workflow")).answer())
+
+
+@tool("write_data",
+      "Write the lines about a workflow's data into a solution's folder as data/<workflow key>.json, once check_data "
+      "finds nothing that stops them. Gives what to put under the workflow's entry in solution.yaml (data). "
+      "propose_solution proposes them as a draft, not confirmed; a solution installed from the folder brings them "
+      "confirmed, so whoever installs it answers for each line: never install one whose lines the owner has not read.",
+      {"workflow": dict(S, description="the workflow's key"), "data": DATA, "dataFile": DATA_FILE,
+       "folder": dict(S, description="the solution's folder on this computer")},
+      ["workflow", "folder"], read_only=False)
+def write_data(a):
+    a = data_given(a)
+    report = build_data.check(SCHEMA, a["data"])
+    if not re.match(r"^[A-Za-z][A-Za-z0-9_-]*$", str(a.get("workflow") or "")):
+        report.problem("workflow", "Say the workflow's key, such as orderPaid: the lines are kept under it")
+    if report.problems:
+        return schema_said(report.answer(written=[], said="Nothing was written: fix the problems first."))
+    name = "data/%s.json" % a["workflow"]
+    written = write_files(a["folder"], {name: build_data.data_json(a["data"])})
+    return schema_said(report.answer(written=written, forSolutionYaml={"caseTypes": [{"key": a["workflow"], "data": name}]}))
+
+
+@tool("propose_data",
+      "Propose the lines about a workflow's data as a draft (kind workflow-data), once check_data finds nothing that "
+      "stops them. The draft is a proposal: a line holds a change back only once a person confirmed it as it is "
+      "worded, in the Control Center on the workflow's data; no access token can confirm, not even on the person's "
+      "word. A draft that rewords or takes away a confirmed line is held until a person confirms that. After applying "
+      "and a run of the scenarios, get_data says how each line stands.",
+      {"workflow": dict(S, description="the workflow's key"), "data": DATA, "dataFile": DATA_FILE,
+       "note": dict(S, description="why, in words the person who applies it will read"), "tenantId": S},
+      ["workflow", "note"], read_only=False)
+def propose_data(a):
+    a = data_given(a)
+    report = build_data.check(SCHEMA, a["data"])
+    if report.problems:
+        return schema_said(report.answer(said="Not proposed: fix the problems first."))
+    body = {"kind": "workflow-data", "target": a["workflow"], "payload": build_data.data_of(a["data"]), "note": a["note"]}
+    if a.get("tenantId"):
+        body["tenantId"] = a["tenantId"]
+    return schema_said(report.answer(draft=change(call("POST", "/api/changes", body)), confirming=DATA_CONFIRMED_BY_PEOPLE,
+                                     next="get_data with the draft's id says how the lines would hold, once the "
+                                          "scenarios were run on what is live"))
+
+
 @tool("get_obligations",
       "What a workflow is obliged to have checked by its scenarios, as the installation works it out from what is "
       "published: every situation (each end, way, refusal, approval, row of its rules, agent's outcome, ...) with "
@@ -2091,6 +2350,9 @@ def get_obligations(a):
         lead = {"said": said, "workflows": [obligations_said(w) for w in workflows]}
         if unsettled_said(workflows):
             lead["notShown"] = unsettled_said(workflows)
+        brief = data_brief(a)
+        if brief:
+            lead["dataAndRules"] = brief
         lead.update({k: v for k, v in answer.items() if k not in ("workflows",) and k not in lead})
         return lead
     if not a.get("workflow"):
@@ -2103,6 +2365,9 @@ def get_obligations(a):
             lead = dict({"notShown": unsettled_said([answer])}, **lead)
         if said:
             lead = dict({"notReady": said}, **lead)
+        brief = data_brief(a)
+        if brief:
+            lead["dataAndRules"] = brief
     return lead
 
 
@@ -2121,10 +2386,19 @@ def coverage_said(coverage, name=None):
     return said
 
 
-def still_open_said(covered):
+def still_open_said(covered, data=None):
     """What a run that passed leaves open all the same, or None: scenarios that pass say nothing of situations no approved
-    scenario goes through, of questions about how it is drawn, and of what nothing could show."""
+    scenario goes through, of questions about how it is drawn, of what nothing could show, of lines about the data that
+    do not hold or are not settled, or of a rule every case keeps that is broken."""
     parts = []
+    for d in data or []:
+        said = []
+        if d.get("rulesBroken"):
+            said.append("broken: %s" % "; ".join("“%s” (%s)" % (r.get("rule"), r.get("why")) for r in d["rulesBroken"]))
+        if d.get("ready") is False:
+            said.append("its data: %s" % (d.get("said") or "not ready"))
+        if said:
+            parts.append("“%s”: %s" % (d.get("workflow"), ", ".join(said)))
     for c in covered if isinstance(covered, list) else [covered]:
         if not isinstance(c, dict):
             continue
@@ -2134,7 +2408,8 @@ def still_open_said(covered):
                                            (shown, "%d the scenarios cannot settle")) if n]
         if said:
             parts.append("%s%s" % ("“%s”: " % c["workflow"] if c.get("workflow") else "", ", ".join(said)))
-    return ("Passing is not being ready: %s. get_obligations lists each with what to do." % "; ".join(parts)) if parts else None
+    return ("Passing is not being ready: %s. get_obligations and get_data list each with what to do." % "; ".join(parts)) \
+        if parts else None
 
 
 # the wording (digest) of each scenario as get_scenarios last showed it, by workflow: an approval is of what was shown
@@ -2262,11 +2537,8 @@ def run_scenarios(a):
         if criteria:
             lead["criteria"] = criteria
         if not running:
-            covered = coverage_after(a)
-            if covered:
-                if still_open_said(covered):
-                    lead["stillOpen"] = still_open_said(covered)
-                lead["coverage"] = covered
+            covered, brief = coverage_after(a), data_brief(a)
+            lead.update(after_run_said(covered, brief))
         lead["workflows"] = runs
         if answer.get("said"):
             lead["said"] = answer["said"]
@@ -2290,12 +2562,30 @@ def run_scenarios(a):
         if criteria:
             run["criteria"] = criteria
         if run.get("state") != "running" and not a.get("tenantId"):
-            covered = coverage_after(a)
-            if covered:
-                if still_open_said(covered):
-                    run["stillOpen"] = still_open_said(covered)
-                run["coverage"] = covered
+            covered, brief = coverage_after(a), data_brief(a)
+            run.update(after_run_said(covered, brief))
     return run
+
+
+def after_run_said(covered, brief):
+    """What a run that ended leaves: lines about the data and rules every case keeps it showed broken, said first; what
+    stays open all the same; how much is checked; how the data and the rules stand."""
+    said = {}
+    broken = []
+    for d in brief or []:
+        if d.get("linesBroken"):
+            broken.append("“%s”, about its data: %s" % (d.get("workflow"), ", ".join("“%s”" % n for n in d["linesBroken"])))
+        for r in d.get("rulesBroken") or []:
+            broken.append("“%s” breaks “%s”: %s" % (d.get("workflow"), r.get("rule"), r.get("why")))
+    if broken:
+        said["broken"] = "Broken, whatever the scenarios came to: %s. get_data says why and in which scenario." % "; ".join(broken)
+    if still_open_said(covered or [], brief):
+        said["stillOpen"] = still_open_said(covered or [], brief)
+    if covered:
+        said["coverage"] = covered
+    if brief:
+        said["dataAndRules"] = brief
+    return said
 
 
 def coverage_after(a):
@@ -2444,6 +2734,7 @@ def read_api(a):
 
 import build_calculation  # noqa: E402
 import build_connection  # noqa: E402
+import build_data  # noqa: E402
 import build_rules  # noqa: E402
 import build_scenarios  # noqa: E402
 import build_solution  # noqa: E402
@@ -3242,6 +3533,14 @@ def propose_solution(a):
             else:
                 propose("workflow-scenarios", case_type["key"], build_scenarios.scenarios_of(scenarios),
                         "the scenarios of the workflow %s" % case_type["key"], case_type.get("tenantId"))
+        if case_type.get("data") and not case_type.get("tenantId"):
+            data, wrong = build_solution.read_data(folder, case_type["data"])
+            if wrong:
+                not_proposed.append("what is said about the data of the workflow %s: %s" % (case_type["key"], wrong))
+            else:
+                # proposed, never confirmed: a person confirms each line on the screen
+                propose("workflow-data", case_type["key"], build_data.data_of(data),
+                        "what is said about the data of the workflow %s (not confirmed)" % case_type["key"])
     # what each workflow drafted is obliged to have checked, read once its scenarios are proposed too
     obligations, unreadable = [], []
     for d in drafts:
@@ -3285,7 +3584,9 @@ def handle(message):
                                 "proposing; apply only on the user's explicit word. To build a connection, a workflow, "
                                 "a calculation or a solution, never write its files by hand: read connection_contract or "
                                 "workflow_parts, make it as data, check it (check_connection, check_workflow_plan, "
-                                "check_calculation, check_solution) until nothing stops it, then write or propose it: that does not make it ready, so tell the user what each answer says is left. Show money where it matters: "
+                                "check_calculation, check_solution) until nothing stops it, then write or propose it: that does not make it ready, so tell the user what each answer says is left. "
+                                "What is right when a value is missing is the owner's to say (get_data); propose lines, "
+                                "never confirm them: a person does that on the screen. Show money where it matters: "
                                 "what a change costs, saves or earns."}
     if method == "ping":
         return {}

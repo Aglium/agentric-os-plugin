@@ -1,0 +1,175 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aglium.com/agentric-os-schema/data.schema.json",
+  "title": "What the owner says about a workflow's data (data/<workflow>.yaml of a solution)",
+  "description": "For each kind of value a workflow works from, in the owner's words: what is right when the value is not there. The platform takes the values away one at a time beside the workflow's scenarios, and compares what the case then did with the answer: it never guesses from how the result looks. A value an agent or a connection gives and no line covers is undecided, and so is one the workflow gains later. The lines are kept with the workflow and go through drafts and history with it. An AI agent may propose them; only a person confirms them, on the screen. A confirmed line holds back a change that breaks it. Lines shipped in a solution or a configuration archive arrive confirmed.",
+  "type": "object",
+  "required": [
+    "data"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "data": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/line"
+      },
+      "description": "The lines, each told apart by its name"
+    }
+  },
+  "$defs": {
+    "line": {
+      "type": "object",
+      "required": [
+        "name",
+        "values"
+      ],
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "answer",
+            "by"
+          ],
+          "properties": {
+            "answer": {
+              "const": "mayBeReplaced"
+            }
+          }
+        },
+        {
+          "not": {
+            "required": [
+              "answer"
+            ],
+            "properties": {
+              "answer": {
+                "const": "mayBeReplaced"
+              }
+            }
+          }
+        }
+      ],
+      "not": {
+        "required": [
+          "by"
+        ],
+        "properties": {
+          "answer": {
+            "enum": [
+              "required",
+              "doesNotMatter"
+            ]
+          }
+        }
+      },
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "What the owner calls it, such as: Exchange rate. People are shown it, and it is what a person has to be told when the value is missing, as it is written here"
+        },
+        "answer": {
+          "enum": [
+            "required",
+            "mayBeReplaced",
+            "doesNotMatter"
+          ],
+          "description": "required: without any of the values nothing is given out; the case stops or goes to a person, who is told which is missing. mayBeReplaced: by what the line says (by), and it is said where the result is given; stopping and telling a person is right too. doesNotMatter: not tried and not asked about. Left out: nobody has decided yet"
+        },
+        "by": {
+          "type": "object",
+          "required": [
+            "words"
+          ],
+          "additionalProperties": false,
+          "description": "What may take its place, with mayBeReplaced only: the owner's words and, for the platform to look at, one of value, from and leftOut. With words alone a line can be seen broken, never shown to hold",
+          "properties": {
+            "words": {
+              "type": "string",
+              "pattern": "\\S",
+              "description": "The owner's words, such as: the rate of the day before"
+            },
+            "value": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ],
+              "description": "A fixed value, exactly as it stands in the value's place, such as 1 or not stated"
+            },
+            "from": {
+              "type": "string",
+              "pattern": "^[^/\\s]+/[^/\\s]+/\\S+$",
+              "description": "Another value, as <workflow>/<step>/<value>, such as quote/lastRates/rate"
+            },
+            "leftOut": {
+              "const": true,
+              "description": "The part is left out: nothing stands in its place. 0 is something"
+            }
+          },
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "value",
+                  "from"
+                ]
+              },
+              {
+                "required": [
+                  "value",
+                  "leftOut"
+                ]
+              },
+              {
+                "required": [
+                  "from",
+                  "leftOut"
+                ]
+              }
+            ]
+          }
+        },
+        "values": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/values"
+          },
+          "description": "The values the line is about, each named: there is no way to say all of them, so that one the workflow gains later is undecided. A value is in one line only"
+        }
+      }
+    },
+    "values": {
+      "type": "object",
+      "required": [
+        "step",
+        "values"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "step": {
+          "type": "string",
+          "pattern": "^[^/\\s]+/[^/\\s]+$",
+          "description": "The step that gives them, an agent's or a connection's, as <workflow>/<step>: by the id of the process, of the workflow itself or of one it runs"
+        },
+        "values": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "description": "The names of the values in what the step gives; for an agent, the names it claims them by. “*”: the step's whole answer comes back empty. Without a line of its own the whole answer counts for every line with a value of the step"
+        },
+        "called": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "What the workflow calls these values when it tells a person one is missing, if neither the line's name nor the value's own (exchangeRate read as exchange rate), such as: rate"
+        }
+      }
+    }
+  }
+}

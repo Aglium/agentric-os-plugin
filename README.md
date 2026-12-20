@@ -136,6 +136,20 @@ never writes one for you. They also say where a system that does not answer woul
 did nothing, and what cannot be seen from your computer: a fixed number inside a calculation's own formula or Excel model,
 which the installation looks into, and a 0 an agent answers by itself.
 
+**What is right without a value is yours to say.** For each value a workflow works from, you say what is right when it
+is missing: it is required, it may be replaced (by what, and said in the result), or it does not matter. The agent
+shows how each of these lines stands after a run of the scenarios (`get_data`: holds, broken, not shown or undecided,
+with why), and may propose lines and answers as a draft (`check_data`, `propose_data`, or `write_data` into a
+solution). It never confirms them: only you, or whoever has the right, confirm a line in the Control Center, and the
+installation refuses every access token, whatever it says you said. A confirmed line holds back a change that breaks it.
+Beside the lines, `get_data` shows the five rules every case keeps, as the runs showed them (no request is lost, at most
+one answer, the answer goes to whoever asked, “done” only after confirmation, nothing goes out without the approval it
+needs), each with why when it does not hold, and what they cannot see; a run of the scenarios says a broken one first.
+
+**An action asked for again says what came before.** When a case is started again or a value is corrected,
+`list_approvals` says first whether the same step's action went out already, done or not known whether done, so that
+approving may do it twice, and that you look in the other system first; then what was corrected and who had approved it.
+
 **It never calls a solution ready because nothing refuses it.** Every check and every draft says what is still left, each
 with what to do: questions open, situations not checked, scenarios not run, connections not tried, and what only a live
 run shows.

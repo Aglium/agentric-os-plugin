@@ -11,6 +11,7 @@ import re
 import xml.etree.ElementTree as ElementTree
 
 import schema_check
+import build_data
 import build_scenarios
 import build_workflow
 import drawing
@@ -218,6 +219,11 @@ def check(schema, folder, solution, known=None):
         else:
             report.warn(where, "has no scenarios: nothing shows that a change of it still does what it must. Write the "
                                "situations it has to handle (write_scenarios) and name the file under scenarios")
+        if case_type.get("data") and case_type.get("tenantId"):
+            report.problem(where, "is a tenant's own version of a workflow, which carries no lines about its data: they are "
+                                  "kept only for the workflow every tenant shares")
+        elif case_type.get("data"):
+            check_data_file(schema, report, folder, case_type)
         if not case_type.get("startOn") and not case_type.get("schedule") and case_type["key"] not in run_by_others:
             report.warn(where, "starts on no event and at no time, and no workflow of the solution runs it: nothing will "
                                "open a case of it")
@@ -306,6 +312,16 @@ def what_is_left(solution, connections=None):
                   "write the situations it has to handle with the person (write_scenarios), a system that refuses and one that does "
                   "not answer among them. A value that is missing needs none: the installation tries that itself beside each "
                   "scenario that passes")
+        if c.get("data") and not c.get("tenantId"):
+            leave(named, "What its data file says is proposed, not confirmed: no line holds a change back until a person "
+                         "confirmed it, and whether each holds shows only in runs of its scenarios",
+                  "once proposed and applied, run the scenarios and read get_data; show the owner each line and have them "
+                  "confirm it in the Control Center, on the workflow's data. Installed from the folder as a solution, the "
+                  "lines arrive confirmed, so whoever installs it answers for them: only once the owner has read each")
+        elif not c.get("tenantId"):
+            leave(named, "Nobody has said what is right when a value it works from is missing: every such value is undecided",
+                  "after a run of its scenarios, get_data lists the values it depends on: propose lines about them with the "
+                  "owner (check_data, write_data or propose_data), and have the owner confirm them on the screen")
         leave(named, "How the real systems answer and what the agents decide on real cases shows only in a live run",
               "apply it in Test run, where it records what it would do and sends nothing, and look at real cases with the person "
               "before it goes Live")
@@ -339,6 +355,44 @@ def read_scenarios(folder, name):
         if str(name).lower().endswith(".json"):
             return None, "the scenarios %s are not readable JSON: write them again with write_scenarios" % name
         return None, None
+
+
+def read_data(folder, name):
+    """A workflow's data file of a solution: (its lines, None) when it is JSON or the plain YAML the plugin reads, or
+    (None, what is wrong)."""
+    path = os.path.join(os.path.abspath(os.path.expanduser(folder)), *str(name).split("/"))
+    if not os.path.isfile(path):
+        return None, "names the data file %s, which is not in %s" % (name, folder)
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            text = f.read()
+    except (OSError, UnicodeDecodeError) as error:
+        return None, "the data file %s cannot be read: %s" % (name, error)
+    try:
+        return json.loads(text), None
+    except ValueError:
+        pass
+    try:
+        return yaml_out.read(text), None
+    except ValueError as error:
+        return None, "the data file %s cannot be read here (%s): write it again with write_data" % (name, error)
+
+
+def check_data_file(schema, report, folder, case_type):
+    """The data file a workflow of the solution names: there, and right."""
+    where = "caseTypes[%s].data" % case_type["key"]
+    data, wrong = read_data(folder, case_type["data"])
+    if wrong:
+        report.problem(where, wrong)
+        return
+    found = build_data.check(schema, data)
+    for p in found.problems:
+        report.problem("%s: %s" % (where, p["where"]), p["what"])
+    for w in found.warnings:
+        report.warn("%s: %s" % (where, w["where"]), w["what"])
+    for l in found.left:
+        if l["where"] != "data":
+            report.leave("%s: %s" % (where, l["where"]), l["what"], l["toDo"])
 
 
 def check_scenarios_file(schema, report, folder, case_type, known):

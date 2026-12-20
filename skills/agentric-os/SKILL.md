@@ -23,6 +23,7 @@ is made of the same few general parts, and you change them through the `agentric
 | New workflows | Made from a description | `draft_workflow_from_description`, `get_workflow_launch`, `try_workflow_draft`, `set_workflow_draft_senders` |
 | Examples and exams | Cases with a known right answer, and changes tried on them before they are applied | `list_examples`, `case_examples`, `add_example`, `mark_reference_example`, `remove_example`, `run_exam`, `get_exam`, `stop_exam` |
 | Scenarios | What a workflow has to do, as situations it is tried on (what starts the case, what the systems, agents and people answer, what the case must and must never come to); a draft of it is applied only once they pass on exactly that version | `get_obligations`, `get_scenarios`, `check_scenarios`, `write_scenarios`, `propose_scenarios`, `run_scenarios`, `get_scenario_run`, `get_scenario_result`, `stop_scenario_run`, `approve_scenarios` (a person's, only on their word) |
+| Data and the five rules | What the owner says is right when each value a workflow works from is missing (required, may be replaced and by what, does not matter), whether each line holds in the runs, and the five rules every case keeps | `get_data`, `check_data`, `write_data`, `propose_data` (a person confirms lines on the screen; no tool does) |
 | Problems | What is wrong with the installation or works badly in it, what it costs, and what was drafted about it | `list_problems`, `get_problem` |
 | Unusual situations and Test run | Situations agents keep meeting, and how a workflow in Test run compares with people | `list_repeating_situations`, `close_situation`, `test_run`, `compare_case` |
 | Why a value is what it is | Each value of a case followed back to its sources: the answer a system gave then, the row of rules, the agent and the words it quoted, the person who changed it and why | `explain_value`, `list_weak_values`, `get_kept_answer`, `get_case_decisions` |
@@ -78,7 +79,9 @@ is made of the same few general parts, and you change them through the `agentric
    never fill a gap in a chain with a guess.
    **A value that is wrong.** When the user says a value is wrong and how it should be, `report_correction` records
    it with their reason: an action waiting for approval goes with the right value and still waits for whoever
-   decides, a case still running goes on with it, a case that has gone further keeps it as the right answer, and
+   decides (an approval asked again says first, under `asked before`, whether the same step's action went out
+   already, done or not known whether done: tell the user that whole before anything else, and that they look in the
+   other system first, since approving may do it twice; then what was corrected, by whom, and who had approved it), a case still running goes on with it, a case that has gone further keeps it as the right answer, and
    nothing done in another system is changed (tell the user to correct it there). Say where it went wrong
    (`wrongIn`) only as the chain or the user says. Corrections of the same value in the same place become one
    problem the Improver drafts a fix for; `list_corrections` says how far each went (fixed, a change waits, declined,
@@ -233,6 +236,29 @@ that matter, before it goes live. So every new workflow and every change of one 
      gives the value. Not open, and not proven either (`notShown`): the case notices that something is wrong but does not
      say what is missing (show the user, and let them say whether that is enough), and the scenario cannot tell (add one
      that gives another value). Told, or nothing changes: settled.
+   - **What the owner says about the data** (`get_data`) is what decides whether a missing value was handled rightly:
+     whether that is right is the owner's to say, never yours to guess from how the result looks. Each line has a name in
+     the owner's words, the values it is about (by the step that gives them) and one answer: `required` (the case stops
+     or goes to a person, who is told which value is missing), `mayBeReplaced` with what (a fixed `value`, another value
+     `from` a step, or `leftOut`, with the owner's words) and said in the result, or `doesNotMatter`. A line comes to
+     `holds`, `broken`, `not shown` (with what would show it) or `undecided`; a value in no line is undecided. Show the
+     broken lines first, with `why`, then what is left to settle (`toSettle`: a replacement said only in words never
+     holds), then the undecided values by step. You may propose lines and their answers (`check_data`, then
+     `propose_data`, or `write_data` into a solution), saying why you suggest each, and the owner decides. **You never
+     confirm a line, not even on the owner's word**: the installation refuses every access token. Show each line as it
+     is worded and send the owner to the Control Center, on the workflow's data, to confirm it there. Only a confirmed
+     line holds a change back, and a value a confirmed line answers for is no longer asked about as a situation or a
+     question. A solution installed from a folder brings its lines confirmed, so whoever installs it answers for them:
+     never install one whose lines the owner has not read.
+   - **Five rules every case keeps** come with the platform; nobody writes or confirms them. Each run of the scenarios
+     judges them: no request is lost, at most one answer to a request, the answer goes to whoever asked, “done” is said
+     only after confirmation, and nothing goes out without the approval it needs. Beside each scenario that ends as
+     meant, each action that went out is run once refused and once unanswered. `get_data` and each scenario's result
+     say each rule as `holds`, `broken`, `not shown` or `does not apply`, with why and the scenario that showed it; a run
+     says a broken one first. Change the workflow so that it holds; a change that breaks one the live workflow kept is
+     held. Say what they cannot see (`rulesCannotSee`): two different final answers from two steps, what a connection
+     never passed on or delivered twice (only its own check against a stand-in shows that), and anything that needs
+     reading what was said.
    - **A system that does not answer** is one of two things in a scenario's `refused.status`: `UNAVAILABLE`, nothing was
      done (a read, or an action that certainly did not reach the system); `NOT_VERIFIED`, for an action only, it was sent
      and nobody can confirm it was done, so it counts as done. Try both where an action matters. A read whose refusals
