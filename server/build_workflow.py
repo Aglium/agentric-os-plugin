@@ -15,9 +15,20 @@ what it is handed ("given": [names], as the running step's give names them). A s
 and may say what it is worth: "byHandMinutes", "byHandRole", "brings"; a step that may hand its case to people may say
 what a person does then: "forPeople", one sentence that starts with a verb. A timer is {"after": "PT24H" | "at": "${...}",
 "to": step}: the step is left that way once the time comes. The BPMN is written from the plan, never by hand.
+
+An onError of UNAVAILABLE is for a system that did not answer, where nothing was done; NOT_VERIFIED for an action that may
+have been done, which nobody can confirm; "*" catches any other error, and never UNAVAILABLE.
+
+A fixed value that takes the place of a missing one, however it is written, is a problem of the plan unless the step where
+it happens says that it is meant, in the words of the person who wants it so:
+    "meantToReplace": [{"from": <the step that gives the value, or start>, "value": "weight", "with": 0, "why": "..."}]
 """
 import re
 from xml.sax.saxutils import escape, quoteattr
+
+import drawing
+import missing_values
+import unanswered
 
 ID = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
 EXPRESSION = re.compile(r"\$\{(.*?)\}", re.S)
@@ -40,17 +51,27 @@ REFUSAL_WITH_REASON = re.compile(r"^(NOT_FOUND|REJECTED)_([A-Z][A-Z0-9_]*)$")
 
 
 class Report:
-    def __init__(self):
-        self.problems, self.warnings = [], []
+    """What a check found: problems, which stop it being written or proposed; what is left open, which does not stop it
+    and has to be settled before it is ready to work, each with what to do; and what is worth knowing."""
 
-    def problem(self, where, what):
-        self.problems.append({"where": where, "what": what})
+    def __init__(self):
+        self.problems, self.left, self.warnings = [], [], []
+
+    def problem(self, where, what, **more):
+        self.problems.append(dict({"where": where, "what": what}, **more))
+
+    def leave(self, where, what, to_do):
+        self.left.append({"where": where, "what": what, "toDo": to_do})
 
     def warn(self, where, what):
         self.warnings.append({"where": where, "what": what})
 
     def answer(self, **more):
-        result = {"ready": not self.problems, "problems": self.problems, "worthKnowing": self.warnings}
+        """Whether it can be proposed, never whether it is ready: that shows only once nothing is left open."""
+        result = {"canBeProposed": not self.problems, "problems": self.problems}
+        if self.left:
+            result["left"] = self.left
+        result["worthKnowing"] = self.warnings
         result.update(more)
         return result
 
@@ -109,10 +130,86 @@ def check(schema, plan, known=None):
     _check_details(by_id, blocks, known, report)
     _check_approval_ways(by_id, known, report)
     _check_claims(by_id, blocks, known, report)
+    _check_silences(schema, plan, by_id, known, report)
     if not any(step.get("byHandMinutes") or _kind_of(step) == "run" for step in by_id.values()) and not plan.get("byHandMinutes"):
         report.warn("plan", "Nothing says how long a person would take to do this work (byHandMinutes, byHandRole), so "
                             "the installation counts no saving for it. Say it on the steps that do a person's work, honestly")
     return report
+
+
+MEANT_KEYS = {"from", "value", "with", "why"}
+
+
+def _check_meant(step, by_id, report):
+    """What a step says is meant to be replaced when it is missing: which value, with what, and why."""
+    where = "steps[%s].meantToReplace" % step["id"]
+    meant = step["meantToReplace"]
+    if not isinstance(meant, list):
+        report.problem(where, "lists what is replaced on purpose: [{from: the step that gives the value, value, with, why}]")
+        return
+    for i, one in enumerate(meant):
+        at = "%s[%d]" % (where, i)
+        if not isinstance(one, dict) or set(one) - MEANT_KEYS or not {"from", "value", "with"} <= set(one) \
+                or not isinstance(one["value"], str) or isinstance(one["with"], (dict, list)) or one["with"] is None:
+            report.problem(at, "says from (the step that gives the value, or start for what opened the case), value (its "
+                               "detail, such as weight; empty for all it gives), with (what is taken instead) and why")
+        elif one["from"] != "start" and one["from"] not in by_id:
+            report.problem(at, "says the value comes from “%s”, which is not a step of this workflow" % one["from"])
+        elif not str(one.get("why") or "").strip():
+            report.problem(at, "does not say why “%s” is taken when “%s” is missing: ask the person and write their reason "
+                               "in their words. Never make one up" % (one["with"], one["value"] or "it"))
+
+
+def _check_silences(schema, plan, by_id, known, report):
+    """What the workflow would do without a word: go on with a fixed value where one is missing, or on from a system that
+    did not answer. Read from the drawing the plan makes, with what is known beside it."""
+    try:
+        model = drawing.Model(bpmn(schema, plan))
+    except ValueError as error:
+        report.problem("steps", "The workflow cannot be written: %s" % error)
+        return
+    world = (known.get("world") or drawing.World(workflows=known.get("processes"), kinds=known.get("connections"),
+                                                       read=known.get("read"))).beside(plan["key"], model)
+    meant = {(step["id"], one["from"], one["value"], drawing.as_written(one["with"])): one["why"]
+             for step in by_id.values() for one in step.get("meantToReplace") or []}
+    say_silences(plan["key"], model, world, meant, known, report, lambda step: "steps[%s]" % step.id if step else "plan")
+
+
+def say_silences(key, model, world, meant, known, report, where):
+    """The same for any drawing: meant: {(step, giver, value, with): why}; where: the place a step has in the report."""
+    left = dict(meant)
+    for at, giver, detail, value, found in missing_values.grouped(missing_values.find(key, world)):
+        step = drawing.step_of(model, at)
+        said = missing_values.said(model, at, giver, detail, value, found)
+        why = left.pop((step.id, giver.id, detail, value), None)
+        if why is None:
+            kept = giver.fields.get("resultVariable") or missing_values.KEPT_AS.get(giver.block) or ("event" if giver.kind == "startEvent" else "")
+            report.problem(where(step), said, waysOut=missing_values.ways_out(giver, kept.strip(), detail), ifMeant=(
+                "Only if the person, told this, says it is meant: {\"from\": \"%s\", \"value\": \"%s\", \"with\": %s, \"why\": their reason in their "
+                "words} under meantToReplace of the step “%s”. Ask them; never write the reason for them" % (
+                    giver.id, detail, value if missing_values.is_number(value) else '"%s"' % value, step.id)))
+        else:
+            report.leave(where(step), "%s. The plan says it is meant: %s" % (said, why),
+                         "the installation asks about it all the same and holds the change back until a person with the right says "
+                         "in the Control Center that it is as intended, and why; an access token cannot")
+    if left and not world.unseen:
+        for step, giver, detail, value in left:
+            report.warn(where(model.elements.get(step)), "meantToReplace says “%s” of “%s” is replaced by %s, and nothing here "
+                                                         "does that any more: take it out" % (detail or "all", giver, value))
+    for one in unanswered.find(key, model, world, known.get("operations"), known.get("takes")):
+        report.leave(where(one["step"]), one["said"], one["toDo"])
+    unseen = drawing.unseen_said(world)
+    if unseen:
+        report.leave(where(None), "Whether a missing value is replaced without a word, or an unanswered action is taken for one not "
+                                  "done, could not be followed everywhere here, as these are not known: %s" % unseen,
+                     "the installation follows them too and asks about what it finds once the workflow is proposed: read "
+                     "get_obligations with the draft's changeId")
+
+
+NOT_SEEN_HERE = (
+    "Not seen from here: a 0 or an empty text an agent answers by itself instead of saying that it found nothing, and fixed "
+    "numbers inside a calculation's own formulas or its Excel model. The installation looks into the formulas once the "
+    "calculation is there; what an agent does shows only in a case it is asked in for real")
 
 
 def _kind_of(step):
@@ -128,6 +225,8 @@ def _check_step(step, by_id, blocks, known, report, key=None, workflow=None):
     if kind is None:
         report.problem(where, "says neither block, choose, set, approval, run nor end: it is not known what it does")
         return
+    if step.get("meantToReplace") is not None:
+        _check_meant(step, by_id, report)
     if kind != "end" and not step.get("name"):
         report.problem(where, "needs a name people read, such as “Read the order”")
     targets = []
@@ -179,6 +278,9 @@ def _check_step(step, by_id, blocks, known, report, key=None, workflow=None):
             if code != "*" and code not in (block.get("errors") or []):
                 report.problem("%s.onError.%s" % (where, code), "“%s” never ends with %s. It can end with: %s"
                                % (block["name"], code, ", ".join(block.get("errors") or []) or "nothing that can be caught"))
+        if "*" in (step.get("onError") or {}) and "UNAVAILABLE" in (block.get("errors") or []) and "UNAVAILABLE" not in step["onError"]:
+            report.warn("%s.onError.*" % where, "catches any error but one: when the system does not answer at all (UNAVAILABLE) the "
+                                                "case stops here. Catch UNAVAILABLE by its name to go on from there")
         if step.get("timer") is not None and block.get("element") != "bpmn:ReceiveTask":
             report.warn(where, "has a timer: the step is cut short when the time comes")
         _check_names(step, block, fields, known, report)
@@ -758,6 +860,7 @@ def bpmn(schema, plan, solution=None):
     out.append('    <startEvent id="start"/>')
     flows = [("start", plan["start"], None, False)]
     for step in plan["steps"]:
+        out += ["    " + drawing.meant_comment(step["id"], one) for one in step.get("meantToReplace") or []]
         out += _element(step, blocks)
         kind = _kind_of(step)
         if kind in ("block", "set", "approval", "run"):

@@ -1,5 +1,5 @@
 {
-  "description": "The situations every connection is put through before it ships, against a stand-in of its system, and what each must come to. Each checks a promise of connector-contract.json; none adds one. The connections' program runs them (command); the connections' and the configurations' checks, the core when a connection is entered, and the plugin read the same list and the same report.",
+  "description": "The situations every connection is put through before it ships, against a stand-in of its system, and what each must come to. A situation is of an operation or, with on: source, of a source of the events the connection tells about. Each checks a promise of connector-contract.json; none adds one. The connections' program runs them (command); the connections' and the configurations' checks, the core when a connection is entered, and the plugin read the same list and the same report.",
   "command": {
     "run": "java -jar <runner jar> contract <connection folder> [--report <file>]",
     "folder": "The folder with connector.yaml, its routes and, when there is one, stand-in.yaml (stand-in.schema.json)",
@@ -13,7 +13,7 @@
   "standIn": {
     "file": "stand-in.yaml",
     "schema": "stand-in.schema.json",
-    "rule": "The program starts the stand-in inside itself and sends every outside web request of the routes to it, whatever address a route names; nothing reaches any other system, and the broker and the core are not needed. Settings come from the stand-in's settings; the ones it names as address, or else every setting whose key ends in url, get the stand-in's address; every other setting gets a made-up value. Each operation is called with the stand-in's arguments for it, or else with a made-up value for each argument the description lists, as the core calls it: arguments as JSON, a command with an idempotency key.",
+    "rule": "The program starts the stand-in inside itself and sends every outside web request of the routes to it, whatever address a route names; nothing reaches any other system, and the broker and the core are not needed. Settings come from the stand-in's settings; the ones it names as address, or else every setting whose key ends in url, get the stand-in's address; every other setting gets a made-up value. Each operation is called with the stand-in's arguments for it, or else with a made-up value for each argument the description lists, as the core calls it: arguments as JSON, a command with an idempotency key. Routes that receive events by themselves do not run meanwhile. For each source of events the program is then started anew with events kept here instead of given to the broker, routes that ask for news ask every fifth of a second, and the stand-in gives what its events say, or calls the connection with it; for some situations events are not taken, as when the broker is down.",
     "timeLimitSeconds": 3,
     "timeLimit": "Each call is given this long, in place of the usual 15 seconds, so that a system that does not answer is found quickly."
   },
@@ -91,7 +91,7 @@
     {
       "key": "repeated",
       "said": "A command is repeated with the same idempotency key",
-      "of": "every command (an operation that is not kind: read)",
+      "of": "every command (an operation that is not kind: read) that does not say repeatable: false (connector.schema.json): the core sends such a one again only when it never reached the system",
       "needsStandIn": "the operation's answer",
       "standIn": [{"key": "twice", "does": "answers the first call with the operation's answer and the same change sent again with its twice (or else as the first time, the change done again); a change sent again is a request of the same method and path as the first that is not GET or HEAD"}],
       "expect": {"status": ["OK"]},
@@ -105,13 +105,97 @@
       "standIn": [{"key": "<REASON>", "does": "answers the stand-in's answer for that reason"}],
       "expect": {"status": ["the refusal's status"], "reason": "the refusal's reason"},
       "passes": "The status and agentricos-reason the description names, and clean words without the reason's key."
+    },
+    {
+      "key": "sent",
+      "said": "What was asked for reaches the system",
+      "of": "every argument of every operation, except where a poll starts and how many it takes",
+      "needsStandIn": "the operation's answer; to be judged and not only looked for, its request in terms of the arguments (${arg.text})",
+      "standIn": [{"key": "<argument>", "does": "answers the operation's answer; an operation whose request is said in terms of its arguments is called a second time with other values of the same form, a text then long and with signs that are easily lost"}],
+      "expect": {"status": ["any"]},
+      "passes": "An argument the request is said in terms of is where it says, whole, both times: failed otherwise. Any other is found whole somewhere in what was sent (path, query, headers, body); where it is not, or only its beginning is, it is unchecked and named, never failed: a route may only choose by it."
+    },
+    {
+      "key": "eventArrives",
+      "on": "source",
+      "said": "An event arrives whole",
+      "of": "every event of every source",
+      "needsStandIn": "an ordinary example of the event under the source's events",
+      "standIn": [
+        {"key": "<event type>", "does": "gives an ordinary example; with no example, or a source the stand-in does not name, the event is unchecked"},
+        {"key": "<event type>.long-text", "does": "gives the first example again with a long text of several lines and signs in place of each text people write (text, message, subject, comment, note, description...): one that arrives cut is unchecked, one that arrives changed fails"},
+        {"key": "<event type>.values", "does": "names the details of the event no example says the value of: unchecked"}
+      ],
+      "expect": {"arrives": "gives"},
+      "passes": "Exactly the events the example gives arrive, each with eventId, type, subjectType, subjectId, occurredAt, every detail the description promises of its kinds and values, and the values the example says; the system is told it was received. A pushed source no route hands events of over fails without a stand-in too."
+    },
+    {
+      "key": "eventNotSupported",
+      "on": "source",
+      "said": "What the connection does not support is not lost in silence",
+      "of": "every source",
+      "needsStandIn": "the source's unsupported examples",
+      "standIn": [{"key": "<leftOut, or passed-on-N>", "does": "gives an unsupported example"}],
+      "expect": {"arrives": "gives, or nothing when it is leftOut"},
+      "passes": "It arrives as the example says, or nothing arrives and the description names it among what the source leaves out (connector.schema.json, leavesOut); the route does not fail on it and goes on receiving."
+    },
+    {
+      "key": "eventTwice",
+      "on": "source",
+      "said": "The same event given twice stays one",
+      "of": "every source",
+      "needsStandIn": "an ordinary example",
+      "standIn": [{"key": "twice", "does": "gives the first ordinary example again, more than a second later"}],
+      "expect": {"arrives": "nothing, or the same eventId"},
+      "passes": "No event with another eventId arrives."
+    },
+    {
+      "key": "eventsDiffer",
+      "on": "source",
+      "said": "Two different events stay two",
+      "of": "every source",
+      "needsStandIn": "two ordinary examples about one subject, and two about different subjects",
+      "standIn": [
+        {"key": "same-subject", "does": "compares the ids of ordinary examples about one subject"},
+        {"key": "two-subjects", "does": "compares the ids of ordinary examples about different subjects"}
+      ],
+      "expect": {"arrives": "different eventIds"},
+      "passes": "Different examples arrive with different eventIds."
+    },
+    {
+      "key": "eventNotTaken",
+      "on": "source",
+      "said": "An event the platform cannot take now is not lost",
+      "of": "every source the connection receives by itself (a poll of the core is asked again from where it was)",
+      "needsStandIn": "an ordinary example; its taken, to see that the system is not told too soon",
+      "standIn": [
+        {"key": "kept-back", "does": "asked: gives the example while events are not taken, then they are taken again"},
+        {"key": "restarted", "does": "asked: the same, with the program stopped while the event is kept back and started again"},
+        {"key": "sent-again", "does": "called: calls with the example while events are not taken, then again when they are"}
+      ],
+      "expect": {"arrives": "the event, afterwards"},
+      "passes": "The system is not told the event was received (taken; an answer of 2xx) before it was handed over, and the event arrives once events are taken again."
+    },
+    {
+      "key": "receivingStops",
+      "on": "source",
+      "said": "It is told when receiving is refused or fails",
+      "of": "every source the connection receives by itself",
+      "needsStandIn": "an ordinary example; for a system that calls, how it signs",
+      "standIn": [
+        {"key": "sign-in", "does": "asked: answers signIn.refused, or else 401, then lets in and gives the example"},
+        {"key": "status-503", "does": "asked: answers 503, then gives the example"},
+        {"key": "not-signed", "does": "called: calls with the example and a wrong signature, or wrong secrets in the headers"}
+      ],
+      "expect": {"receiving": "refused for sign-in, failing for status-503, then works"},
+      "passes": "The program tells the core so (connector-contract.json, receiving) in clean words, and that it works again once the example arrived. A call that is not signed is turned away and nothing of it arrives."
     }
   ],
   "cleanWords": {
     "rule": "What a refusal says reaches a person as it is, so it says what happened in words and nothing else. Every situation that ends in a refusal is judged by this as well as by its status.",
     "never": [
       {"key": "empty", "said": "no words at all"},
-      {"key": "setting", "said": "the value of a setting (the made-up ones are searched for)"},
+      {"key": "setting", "said": "the value of a setting (the made-up ones are searched for; a secret one is already hidden, and stands as [hidden])"},
       {"key": "javaName", "said": "the name of a Java class or exception", "pattern": "\\b(java|javax|com|org|net|io)\\.[a-z0-9_]+\\.[A-Za-z0-9_.$]+|[A-Z][A-Za-z0-9]*(Exception|Error)\\b"},
       {"key": "markup", "said": "an HTML or XML tag", "pattern": "<\\s*/?\\s*[A-Za-z!][^>]*>"},
       {"key": "rawJson", "said": "a JSON object or list as the system sent it", "pattern": "\\{\\s*\"|\\[\\s*\\{"},
@@ -126,9 +210,11 @@
     "outcome": "passed | failed | unchecked: failed when a situation failed, unchecked when none failed and one is unchecked",
     "results": [
       {
-        "operation": "the operation's name",
+        "operation": "the operation's name; of a source of events the operation the core asks it by, or else the source's name",
+        "source": "the name of the source of events, when the situation is of one",
         "situation": "the situation's key",
-        "variant": "the stand-in's key within it (status-400, late, html-page...), or the reason",
+        "variant": "the stand-in's key within it (status-400, late, html-page...), the reason, the argument or the event's type",
+        "example": "what happened in the stand-in's example, in its words (said), when there is one",
         "outcome": "passed | failed | unchecked",
         "status": "the status that came back",
         "reason": "the reason that came back, if any",

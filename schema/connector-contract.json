@@ -49,9 +49,14 @@
   },
   "commands": {
     "idempotencyKey": "exchange property idempotencyKey",
-    "rule": "A command called again with the same key has the effect of one: pass the key to the system, or look first"
+    "rule": "A command called again with the same key has the effect of one: pass the key to the system, or look first. Where neither can be done, the command says repeatable: false (connector.schema.json)",
+    "neverReached": {
+      "header": "agentricos-never-reached",
+      "beside": "agentricos-status: UNAVAILABLE",
+      "rule": "true when the program is certain that the system did not carry the call out: it could not be connected to (refused, its name not known, no connection in time) or asked to wait (429), and no request that may change something (other than GET, HEAD, OPTIONS) left before that in the same call, nor was anything sent otherwise than over the web; or the connection has no settings from the core yet. The core then sends even a command that says repeatable: false again. Absent: it is not known, as after no answer in time, a call broken off, 5xx or an answer that cannot be read. The program works it out; a route does nothing for it. What a helper called in an expression changes is not seen, so a command does not change something by such a helper and then go on over the web."
+    }
   },
-  "checked": "Every connection is put through the situations of contract-set.json against a stand-in of its system (stand-in.schema.json) before it ships: the system refusing, finding nothing, not answering, answering something that cannot be read, refusing the sign-in, a command repeated with the same key, and each refusal the description names.",
+  "checked": "Every connection is put through the situations of contract-set.json against a stand-in of its system (stand-in.schema.json) before it ships: the system refusing, finding nothing, not answering, answering something that cannot be read, refusing the sign-in, a command repeated with the same key, each refusal the description names, and whether what was asked for reaches the system. Each source of events is put through its own: an event arriving whole, one the connection does not support, the same one twice, two different ones, the platform not taking events, and the sign-in refused.",
   "events": {
     "pulled": {
       "arguments": {
@@ -78,8 +83,34 @@
     "pushed": {
       "to": "direct:agentricos.events.publish",
       "property": "eventSource: the name of the source, declared without an operation",
-      "webhook": "A webhook is a platform-http: route of a connection that says serves: http, called at <installation address>/connections/<connector>/<path>; check the sender's signature with bean: hmac"
-    }
+      "webhook": "A webhook is a platform-http: route of a connection that says serves: http, called at <installation address>/connections/<connector>/<path>; check the sender's signature with bean: hmac",
+      "received": "The step to direct:agentricos.events.publish ends only when the broker has the events, and fails when they could not be handed over. So what tells the system that an event was received (an answer to its call, an acknowledgement, the next question past it) comes after that step, in the same route: no wireTap: or seda: in between, no doTry that swallows its failure, no event fetched and removed before it. A route that asks the system by itself is held at that step until the events are taken; a route the system calls is held 8 seconds, then fails, and the system is answered 500 and has to send the event again.",
+      "leftOut": "What comes the same way and is no event of the source is either passed on saying what it is, or left out on purpose and named in the source's leavesOut"
+    },
+    "eventId": "Made only of what the system says of the event, so that the same one given again has the same id, and of all that tells two of them apart (an id that counts within a chat needs the chat's id beside it). An event whose id was seen is dropped."
+  },
+  "receiving": {
+    "rule": "Nobody calls a route that receives by itself, so its trouble is told with what the program announces of itself every 30 seconds, and at once when it changes: setup.receiving, a line for each source of events, beside setup.missing. It is there when the connection is set up and tells about events. A route does nothing for it: it only lets its failures through, a refused sign-in as 401, 407 or Refusal$NotLetIn.",
+    "shape": {
+      "receiving": [
+        {
+          "source": "the name of the source",
+          "state": "waiting | works | refused | failing | held",
+          "since": "since when it is so, ISO-8601 in UTC",
+          "lastWorked": "when the system was last asked, or something came in, and all went well; absent when never since the program started",
+          "lastEvent": "when an event of a source the connection receives by itself was last handed over; absent when none since the program started",
+          "said": "what is wrong, in words for a person; absent when nothing is"
+        }
+      ]
+    },
+    "states": {
+      "waiting": "nothing was asked or received since the program started",
+      "works": "the last question to the system, or the last thing that came in, went well",
+      "refused": "the system does not let the connection in: an administrator looks at the connection's settings",
+      "failing": "the system cannot be asked now, or something that came in could not be read and passed on",
+      "held": "events came in and the broker does not take them: they are kept back and handed over when it does"
+    },
+    "secrets": "The value of a secret setting (a key with secret, password, token or credential in it, or ending in key) is never in what the program says: not here, not in a refusal, not in its log, not in the report of the contract check, however it was written for an address. It stands there as [hidden]."
   },
   "usage": {
     "rule": "An answer a model helped make says so, so the core can price it by the model's tokens. An answer of a call paid for by itself (a search paid by the query, a service paid by what it returns) says what that call cost in dollars, as costUsd: the call is kept with that cost in place of the price of its kind, and counts in the case's cost and on the connection's line of what was spent. costUsd is what the call itself cost, without a model named beside it. An answer that says nothing of its cost takes the price of its kind",

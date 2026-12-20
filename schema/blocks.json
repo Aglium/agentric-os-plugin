@@ -56,7 +56,8 @@
       "REJECTED",
       "APPROVAL_REQUIRED",
       "DENIED",
-      "NOT_VERIFIED"
+      "NOT_VERIFIED",
+      "UNAVAILABLE"
     ]
   },
   {

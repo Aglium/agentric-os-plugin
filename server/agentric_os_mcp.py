@@ -33,6 +33,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+import xml.etree.ElementTree as ElementTree
 
 VERSION = "0.4.3"
 PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"]
@@ -410,7 +411,7 @@ def checked_said(problems):
             groups["questionsOpen"].append(one(p))
         else:
             groups["warnings"].append(one(p))
-    said = {"ready": not refused}
+    said = {"canBePublished": not refused}
     words = [("Publishing it is refused: %d thing%s cannot work as drawn. Change the drawing." % (
         len(refused), "" if len(refused) == 1 else "s")) if refused else "Nothing refuses publishing it."]
     held = len(groups["questionsOpen"])
@@ -1122,6 +1123,16 @@ def apply_change(a):
         applied = dict({"notChecked": unchecked}, **applied)
     elif isinstance(applied, dict) and workflows is None and unchecked:
         applied["obligations"] = unchecked
+    if isinstance(applied, dict) and applied.get("status") == "APPLIED" and not applied.get("removes"):
+        left = [unsettled_said(workflows)] if workflows and unsettled_said(workflows) else []
+        if applied.get("kind") == "workflow":
+            left.append("How the real systems answer and what the agents decide shows only in cases run on it: look at the first "
+                        "ones with the user (list_cases), in Test run before it goes Live")
+        if applied.get("kind") == "connection":
+            left.append("The real system has not answered yet: a person starts its program, enters its settings and tries it on the "
+                        "connection's page")
+        if left:
+            applied = dict({"appliedIsNotProven": left}, **applied)
     if isinstance(applied, dict) and applied.get("kind") == "connection" and applied.get("status") == "APPLIED" \
             and not applied.get("removes"):
         try:
@@ -1600,7 +1611,46 @@ def scenario_result(result):
     lead.update({k: v for k, v in result.items() if k not in lead})
     if isinstance(result.get("steps"), list):
         lead["steps"] = steps_said(result["steps"])
+    if isinstance(result.get("without"), list):
+        lead["withoutAValue"] = without_said(lead.pop("without"))
     return lead
+
+
+# what came of a case run again without one value, in words, what matters most first
+WITHOUT = (("changed", "the result changes and nothing says why"),
+           ("saidInAction", "said only in what goes out, not in how the case ends"),
+           ("quiet", "missing from what goes out, without a word"),
+           ("notTold", "could not be tried"),
+           ("notTried", "not tried: no scenario that passed gives it and uses it"),
+           ("noticed", "noticed: the case says something is wrong, not that this is missing"),
+           ("cannotTell", "this scenario cannot tell: one that gives another value is needed"),
+           ("unchanged", "nothing the case ends with or sends out changes"),
+           ("told", "told: the case stops, goes to a person or says it is missing"))
+VALUES_SHOWN = 10
+
+
+def without_said(values):
+    """What a case came to without each value, grouped by what came of it: the groups that leave the situation open first,
+    in each the largest change first, with what changed; of a long group the first ten values and how many more."""
+    values = [v for v in values if isinstance(v, dict)]
+    words = dict(WITHOUT)
+    order = [state for state, _ in WITHOUT] + sorted({str(v.get("state")) for v in values} - set(words))
+    said = []
+    for state in order:
+        of = sorted((v for v in values if v.get("state") == state), key=lambda v: -(v.get("size") or 0))
+        if not of:
+            continue
+        group = {"cameTo": words.get(state, state), "open": any(v.get("open") for v in of), "values": len(of), "shown": []}
+        for v in of[:VALUES_SHOWN]:
+            one = {"value": v.get("value"), "said": v.get("said")}
+            for key in ("words", "changes"):
+                if v.get(key) and state not in ("told", "unchanged"):
+                    one[key] = v[key]
+            group["shown"].append(one)
+        if len(of) > VALUES_SHOWN:
+            group["more"] = len(of) - VALUES_SHOWN
+        said.append(group)
+    return said
 
 
 def way_said(way, workflows):
@@ -1732,6 +1782,8 @@ def obligations_said(w):
         said = {"id": o.get("id"), "said": o.get("said")}
         if o.get("stepName") or o.get("step"):
             said["step"] = o.get("stepName") or o.get("step")
+        if isinstance(o.get("values"), list) and o["values"]:
+            said["withoutAValue"] = without_said(o["values"])
         return said
 
     lead = {"workflow": w.get("workflowName") or w.get("workflow"), "said": w.get("said") or counts.get("said")}
@@ -1749,6 +1801,14 @@ def obligations_said(w):
     lead["checked"] = [brief(o) for o in rows if o.get("state") == "checked"]
     lead["onlyLive"] = [dict(brief(o), **{k: v for k, v in (o.get("liveOnly") or {}).items() if k in ("why", "by")})
                         for o in rows if o.get("state") == "only live"]
+    for state, key in (("noticed", "noticedOnly"), ("cannot tell", "cannotTell")):
+        of = [brief(o) for o in rows if o.get("state") == state]
+        if of:
+            lead[key] = of
+    accepted = [dict(brief(o), **{k: v for k, v in (o.get("accepted") or {}).items() if k in ("why", "by")})
+                for o in rows if o.get("state") == "accepted"]
+    if accepted:
+        lead["acceptedNotChecked"] = accepted
     shown = [o for o in rows if o.get("state") == "shown"]
     if shown:
         kinds = {}
@@ -1788,6 +1848,12 @@ def questions_said(w):
             told["step"] = q.get("stepName") or q.get("step")
         if q.get("about"):
             told["situations"] = q["about"]
+        values = [v for v in q.get("values") or [] if isinstance(v, dict)]
+        if values:
+            # each value is answered for by itself: which one, what is taken instead and where that goes
+            told["values"] = [dict({"value": v.get("name") or "everything it gives", "replacedBy": v.get("replacedBy"), "goesTo": v.get("reaches")},
+                                   **({"intended": v["intended"]} if v.get("intended") else {}))
+                              for v in sorted(values, key=lambda v: v.get("state") == "as intended")]
         return told
 
     refused = [brief(q) for q in rows if q.get("effect") == "refused"]
@@ -1893,6 +1959,31 @@ def questions_open(w):
                and q.get("state") == "open")
 
 
+def silent_count(w):
+    """How many situations without a value hold nothing back and still are not settled: the workflow notices that something
+    is wrong without saying what is missing, or no scenario can tell. (noticed, cannot tell)"""
+    counts = w.get("counts") if isinstance(w, dict) and isinstance(w.get("counts"), dict) else {}
+    return counts.get("noticed") or 0, counts.get("cannotTell") or 0
+
+
+def unsettled_said(workflows):
+    """What holds no change back and still is not shown to work, in words, or None."""
+    parts = []
+    for w in workflows:
+        noticed, cannot = silent_count(w)
+        accepted = (w.get("counts") or {}).get("accepted") or 0 if isinstance(w.get("counts"), dict) else 0
+        name = w.get("workflowName") or w.get("workflow")
+        if noticed:
+            parts.append("in “%s”, at %d place%s, the case says something is wrong when a value is missing, but not which: show the user "
+                         "and let them say whether that is enough" % (name, noticed, "" if noticed == 1 else "s"))
+        if cannot:
+            parts.append("in “%s”, at %d place%s, no scenario can tell what happens without a value: add one in which the step gives "
+                         "another value" % (name, cannot, "" if cannot == 1 else "s"))
+        if accepted:
+            parts.append("in “%s”, a person let %d situation%s go unchecked, saying why" % (name, accepted, "" if accepted == 1 else "s"))
+    return "Nothing holds this back, and it is still not shown: %s." % "; ".join(parts) if parts else None
+
+
 def holding_count(w):
     """What holds a change of a workflow back: situations not checked and questions open."""
     return open_count(w) + questions_open(w)
@@ -1905,7 +1996,7 @@ def unchecked_said(workflows):
     open_ones = [w for w in workflows if holding_count(w)]
     if not open_ones:
         return None
-    parts, situations, questions = [], False, False
+    parts, situations, questions, values = [], False, False, False
     for w in open_ones:
         counts = w.get("counts") or {}
         holding = counts.get("holding")
@@ -1913,6 +2004,7 @@ def unchecked_said(workflows):
         said = []
         if open_count(w):
             situations = True
+            values |= any(o.get("kind") == "missing" and o.get("state") == "not checked" for o in w.get("obligations") or [] if isinstance(o, dict))
             said.append("%d%s situation%s the workflow “%s” is obliged to have checked %s not checked by approved "
                         "scenarios%s" % (open_count(w), " of the %d" % holding if isinstance(holding, int) else "",
                                          "" if open_count(w) == 1 and not isinstance(holding, int) else "s",
@@ -1934,6 +2026,11 @@ def unchecked_said(workflows):
                     "scenarios that go through them (their ids under expect.covers; get_obligations lists them), run "
                     "them and have a person approve them. A situation only a live run can show is marked so by a "
                     "person, never by an access token: %s, in the Control Center, saying why." % who)
+    if values:
+        said.append("What happens without a value is tried by the installation itself, beside each scenario that passes: never "
+                    "write a scenario with the value missing. Where the result changes or something goes out without a word, change "
+                    "the workflow so that it says what is missing, asks for it or hands the case over; a value not tried needs a "
+                    "scenario that gives it.")
     if questions:
         said.append("A question about how it is drawn is answered by changing the workflow so that it no longer arises "
                     "(offer the user the change), or by a person saying it is as intended and why: %s, in the Control "
@@ -1961,6 +2058,12 @@ def with_obligations(draft):
     workflows, said, unchecked = draft_obligations(draft["id"])
     if workflows is None or said:
         draft = dict({"notReady" if unchecked else "obligations": said}, **draft)
+    if unchecked and str(draft.get("canBeApplied") or "").startswith("yes"):
+        draft["canBeApplied"] = "not yet: what is listed under notReady is open and holds it back"
+    elif workflows is None and str(draft.get("canBeApplied") or "").startswith("yes"):
+        draft["canBeApplied"] = "not known: what is open could not be read, and the installation holds it back if something is"
+    if workflows and unsettled_said(workflows):
+        draft["notShown"] = unsettled_said(workflows)
     if workflows:
         draft["obligations"] = [obligations_said(w) for w in workflows]
     return draft
@@ -1981,10 +2084,13 @@ def get_obligations(a):
             return answer
         workflows = [w for w in answer.get("workflows") or [] if isinstance(w, dict)]
         said = unchecked_said(workflows) or (
-            "Everything the workflows it changes are obliged to have checked is checked by approved scenarios or "
-            "marked only live." if workflows else answer.get("unknown") or "The draft changes no workflow, or it is "
+            "Nothing the workflows it changes are obliged to have checked holds it back: approved scenarios check it, or "
+            "a person marked it only live or let it go unchecked. How the real systems and agents do shows only in cases "
+            "run on it." if workflows else answer.get("unknown") or "The draft changes no workflow, or it is "
                                                                              "no longer a draft.")
         lead = {"said": said, "workflows": [obligations_said(w) for w in workflows]}
+        if unsettled_said(workflows):
+            lead["notShown"] = unsettled_said(workflows)
         lead.update({k: v for k, v in answer.items() if k not in ("workflows",) and k not in lead})
         return lead
     if not a.get("workflow"):
@@ -1993,6 +2099,8 @@ def get_obligations(a):
     lead = obligations_said(answer)
     if isinstance(lead, dict):
         said = unchecked_said([answer])
+        if unsettled_said([answer]):
+            lead = dict({"notShown": unsettled_said([answer])}, **lead)
         if said:
             lead = dict({"notReady": said}, **lead)
     return lead
@@ -2011,6 +2119,22 @@ def coverage_said(coverage, name=None):
         said["questionsOpen"] = coverage["questionsOpenSaid"]
     said.update({k: v for k, v in coverage.items() if k not in ("said", "openSaid", "questionsOpenSaid")})
     return said
+
+
+def still_open_said(covered):
+    """What a run that passed leaves open all the same, or None: scenarios that pass say nothing of situations no approved
+    scenario goes through, of questions about how it is drawn, and of what nothing could show."""
+    parts = []
+    for c in covered if isinstance(covered, list) else [covered]:
+        if not isinstance(c, dict):
+            continue
+        questions = (c.get("questions") or {}).get("open") or 0 if isinstance(c.get("questions"), dict) else 0
+        shown = (c.get("noticed") or 0) + (c.get("cannotTell") or 0)
+        said = [words % n for n, words in ((c.get("open") or 0, "%d not checked by approved scenarios"), (questions, "%d open about how it is drawn"),
+                                           (shown, "%d the scenarios cannot settle")) if n]
+        if said:
+            parts.append("%s%s" % ("“%s”: " % c["workflow"] if c.get("workflow") else "", ", ".join(said)))
+    return ("Passing is not being ready: %s. get_obligations lists each with what to do." % "; ".join(parts)) if parts else None
 
 
 # the wording (digest) of each scenario as get_scenarios last showed it, by workflow: an approval is of what was shown
@@ -2140,6 +2264,8 @@ def run_scenarios(a):
         if not running:
             covered = coverage_after(a)
             if covered:
+                if still_open_said(covered):
+                    lead["stillOpen"] = still_open_said(covered)
                 lead["coverage"] = covered
         lead["workflows"] = runs
         if answer.get("said"):
@@ -2166,6 +2292,8 @@ def run_scenarios(a):
         if run.get("state") != "running" and not a.get("tenantId"):
             covered = coverage_after(a)
             if covered:
+                if still_open_said(covered):
+                    run["stillOpen"] = still_open_said(covered)
                 run["coverage"] = covered
     return run
 
@@ -2320,6 +2448,7 @@ import build_rules  # noqa: E402
 import build_scenarios  # noqa: E402
 import build_solution  # noqa: E402
 import build_workflow  # noqa: E402
+import drawing  # noqa: E402
 import schema_files  # noqa: E402
 
 
@@ -2439,7 +2568,8 @@ CONNECTION_ARGS = {
       "itself (what is promised, read back, cancelled), its routes against Camel's YAML DSL and catalog (every "
       "address and option), and both against the contract with the platform (a route for every operation, settings "
       "named and never written in, refusals, events, no code), and its stand-in (stand-in.yaml) against its schema and "
-      "the description. Says each problem with where it is; `ready` is true when nothing stops it. `contractSet` says, "
+      "the description. Says each problem with where it is; `canBeProposed` is true when nothing stops it, which does not "
+      "make it ready: it has not been tried yet. `contractSet` says, "
       "without running anything, which situations the connections' program will run on it against a stand-in of the "
       "system (refusing, finding nothing, not answering, an answer that cannot be read, a refused sign-in, a command "
       "repeated, each named refusal) and which stay unchecked until the stand-in says what they need. `standInCheck` "
@@ -2535,6 +2665,31 @@ def claims_of(agent):
     return [str(v) for v in claims.get("values") or []]
 
 
+def commands_of(agent):
+    """The actions an agent may take by itself, as connection.operation."""
+    return {"%s.%s" % (c.get("connector"), c.get("operation")) if isinstance(c, dict) else str(c) for c in agent.get("commands") or []}
+
+
+def read_here(what, key):
+    """A table of rules, a calculation's lines, a text or a workflow's drawing as the installation has it, for following
+    what a workflow does beside its own steps; None when it has none or it cannot be read."""
+    try:
+        if what == "rules":
+            return drawing.tables_in(call("GET", "/api/decisions/%s" % quote(key))["dmnXml"]).get(key)
+        if what == "calculation":
+            return call("GET", "/api/calculation-sheets/%s" % quote(key))["lines"]
+        if what == "text":
+            return call("GET", "/api/texts/%s" % quote(key))["text"]
+        return drawing.Model(call("GET", "/api/case-types/%s/definition" % quote(key))["bpmnXml"])
+    except (Refused, KeyError, TypeError, AttributeError, ElementTree.ParseError):
+        return None
+
+
+def named_here(known):
+    """Which lists a check had to hold names against, without what it only looks things up in."""
+    return sorted(set(known) - {"world", "read", "takes"})
+
+
 def known_here(solution=None, folder=None, connections=None):
     """What a workflow or a solution may name: what the installation has, when it is reached, and what the solution
     being built brings. A list the installation could not give is left out, so it is not checked against."""
@@ -2552,9 +2707,11 @@ def known_here(solution=None, folder=None, connections=None):
         agents = call("GET", "/api/agents")
         known["agents"] = {a["key"] for a in agents}
         known["claims"] = {a["key"]: claims_of(a) for a in agents}
+        known["takes"] = {a["key"]: commands_of(a) for a in agents}
         known["texts"] = {t["key"] for t in call("GET", "/api/texts")}
         known["rules"] = {d["key"] for d in call("GET", "/api/decisions")}
         known["calculations"] = {c["key"] for c in call("GET", "/api/calculation-sheets")}
+        known["read"] = read_here
     except Refused:
         known = {}
     try:
@@ -2582,6 +2739,7 @@ def known_here(solution=None, folder=None, connections=None):
                 known[name] = set(known.get(name) or set()) | {i.get("key") for i in solution[items] if isinstance(i, dict)}
         if solution.get("agents"):
             known.setdefault("claims", {}).update({i.get("key"): claims_of(i) for i in solution["agents"] if isinstance(i, dict)})
+            known.setdefault("takes", {}).update({i.get("key"): commands_of(i) for i in solution["agents"] if isinstance(i, dict)})
         if folder and solution.get("decisions"):
             rules = set(known.get("rules") or set())
             for name in solution["decisions"]:
@@ -2592,6 +2750,7 @@ def known_here(solution=None, folder=None, connections=None):
                     except Exception:
                         pass
             known["rules"] = rules
+        known["world"] = build_solution.world_of(folder, solution, known, known.get("read"))
     return known
 
 
@@ -2602,7 +2761,10 @@ PLAN = {"type": "object", "description": "the workflow as a plan: {key, name, ab
         "{name: \"${...}\"}, next}, a person's approval {id, name, approval: true, next}, another published workflow run "
         "inside the same case {id, name, run: its key or \"${decision.method}\", give: {its name for a value: a value here "
         "by its name or \"${...}\"}, takeBack: {name here: its name there}, next, onError, timer}, or an end {id, end: "
-        "true}; any step but run may say byHandMinutes, byHandRole, brings"}
+        "true}; any step but run may say byHandMinutes, byHandRole, brings. onError UNAVAILABLE is for a system that did not "
+        "answer, where nothing was done; NOT_VERIFIED for an action that may have been done; * catches any error but "
+        "UNAVAILABLE. A step that takes a fixed value where one is missing may say so only on the person's own words: "
+        "meantToReplace: [{from: the step that gives the value, value, with, why}]"}
 BUILDING_CONTEXT = {
     "solution": {"type": "object", "description": "the solution the workflow belongs to, shaped like solution.yaml: "
                                                   "its agents, texts, calculations and rules count as there"},
@@ -2624,20 +2786,25 @@ def workflow_parts(a):
       "Check a workflow made as a plan of blocks, before it is written or proposed: every block and field, every way "
       "(nothing leads nowhere, every step comes to an end), every error caught one the step can end with, every value "
       "used worked out before on every way to it, and every connection, operation, agent, text, table of rules and "
-      "calculation named one the installation or the solution has. Says each problem with where it is.",
+      "calculation named one the installation or the solution has. It also follows what the workflow would do without a "
+      "word: a fixed value that takes the place of a missing one, however it is written, is a problem until it is treated "
+      "honestly (`waysOut`) or the person says it is meant (`ifMeant`: ask them, never write their reason); a system that "
+      "does not answer, taken for one that did nothing, is listed under `left`. Says each problem with where it is. "
+      "`canBeProposed` is never the same as ready: `left` is what is still open, each with what to do, and `notSeenHere` "
+      "what cannot be seen before it runs.",
       dict(BUILDING_CONTEXT, plan=PLAN), ["plan"])
 def check_workflow_plan(a):
     known = known_here(a.get("solution"), a.get("folder"), a.get("connections"))
     report = build_workflow.check(SCHEMA, a["plan"], known)
-    more = {"checkedNames": sorted(known)}
+    more = {"checkedNames": named_here(known), "notSeenHere": build_workflow.NOT_SEEN_HERE}
     if not report.problems and known:
         # the installation reads the drawing too: what refuses publishing it and its questions about how it is drawn
         try:
             looked = checked_said(call("POST", "/api/case-types/validate", {
                 "processKey": a["plan"]["key"], "bpmnXml": build_workflow.bpmn(SCHEMA, a["plan"])}))
             more["installationSays"] = looked
-            if isinstance(looked, dict) and looked.get("ready") is False:
-                more["ready"] = False
+            if isinstance(looked, dict) and looked.get("canBePublished") is False:
+                more["canBeProposed"] = False
         except Refused as refused:
             more["installationSays"] = "The installation could not read the drawing: %s" % refused
     answer = report.answer(**more)
@@ -2683,8 +2850,8 @@ def propose_workflow(a):
         return schema_said(report.answer(said="Not proposed: fix the problems first."))
     xml = build_workflow.bpmn(SCHEMA, a["plan"])
     looked = checked_said(call("POST", "/api/case-types/validate", {"processKey": a["plan"]["key"], "bpmnXml": xml}))
-    if isinstance(looked, dict) and looked.get("ready") is False:
-        return schema_said(report.answer(ready=False, installationSays=looked,
+    if isinstance(looked, dict) and looked.get("canBePublished") is False:
+        return schema_said(report.answer(canBeProposed=False, installationSays=looked,
                                          said="Not proposed: the installation refuses publishing it. Change the drawing."))
     payload = {"name": a["plan"]["name"], "processKey": a["plan"]["key"], "bpmnXml": xml}
     # a new workflow starts in Test run with the events it is given; one the installation has keeps Test run or Live,
@@ -2705,9 +2872,13 @@ def propose_workflow(a):
             payload[key] = a[said]
     draft = with_obligations(change(call("POST", "/api/changes", {"kind": "workflow", "target": a["plan"]["key"],
                                                                  "payload": payload, "note": a["note"]})))
-    answer = report.answer(installationSays=looked, draft=draft)
+    answer = report.answer(installationSays=looked, draft=draft, notSeenHere=build_workflow.NOT_SEEN_HERE)
     if isinstance(draft, dict) and draft.get("notReady"):
         answer = dict({"notReady": draft["notReady"]}, **answer)
+    answer["left"] = report.left + [
+        {"where": "the workflow %s" % a["plan"]["key"],
+         "what": "How the real systems answer and what the agents decide on real cases shows only in a live run",
+         "toDo": "once applied in Test run, look at real cases with the user before it goes Live"}]
     return schema_said(answer)
 
 
@@ -2926,16 +3097,34 @@ SOLUTION_ARGS = {
       "schema, every file it names there, each workflow's process the key it says, every agent, text, table of rules, "
       "calculation and connection's operation that a workflow or an agent names one the solution or the installation "
       "has, reads given to agents as tools and commands as commands, and each workflow's scenarios file "
-      "(caseTypes[].scenarios) there.", SOLUTION_ARGS, ["folder", "solution"])
+      "(caseTypes[].scenarios) there. Follows what each workflow would do without a word, through the workflows it runs, as "
+      "check_workflow_plan does. Never says the solution is ready: `said` is how it stands and `left` everything still "
+      "open, each with what to do; tell the user all of it.", SOLUTION_ARGS, ["folder", "solution"])
 def check_solution(a):
     known = known_here(None, None, a.get("connections"))
-    extra = {"checkedAgainst": sorted(known)}
+    extra = {"checkedAgainst": named_here(known), "notSeenHere": build_workflow.NOT_SEEN_HERE}
     if isinstance(a.get("solution"), dict) and a["solution"].get("caseTypes"):
         extra["obligations"] = ("What each workflow is obliged to have checked by its scenarios is worked out by the "
                                 "installation, from what is proposed: once the solution is proposed, get_obligations "
                                 "with each workflow's draft (changeId) lists the situations its scenarios do not check "
                                 "yet. Write scenarios for them then.")
-    return schema_said(build_solution.check(SCHEMA, a["folder"], a["solution"], known).answer(**extra))
+    return schema_said(solution_stands(build_solution.check(SCHEMA, a["folder"], a["solution"], known), a["solution"],
+                                       a.get("connections"), **extra))
+
+
+def solution_stands(report, solution, connections=None, **more):
+    """What a check of a solution found, with how it stands said first and everything still left, each with what to do:
+    never that it is ready, which nothing here can tell."""
+    left = list(report.left)
+    if isinstance(solution, dict) and not report.problems:
+        left += build_solution.what_is_left(solution, connections)
+    answer = report.answer(**more)
+    answer.pop("left", None)
+    lead = {"said": build_solution.standing_said(report, len(left)), "canBeProposed": answer.pop("canBeProposed"),
+            "problems": answer.pop("problems")}
+    if left:
+        lead["left"] = left
+    return dict(lead, **answer)
 
 
 @tool("write_solution",
@@ -2947,7 +3136,8 @@ def write_solution(a):
     report = build_solution.check(SCHEMA, a["folder"], a["solution"], known)
     if report.problems:
         return schema_said(report.answer(written=[], said="Nothing was written: fix the problems first."))
-    return schema_said(report.answer(written=write_files(a["folder"], {"solution.yaml": build_solution.solution_yaml(a["solution"])})))
+    return schema_said(solution_stands(report, a["solution"], a.get("connections"), written=write_files(
+        a["folder"], {"solution.yaml": build_solution.solution_yaml(a["solution"])})))
 
 
 @tool("propose_solution",
@@ -3068,9 +3258,12 @@ def propose_solution(a):
         answer["obligations"] = [obligations_said(w) for w in obligations]
     if unreadable:
         answer["obligationsUnread"] = unreadable
+    if drafts:
+        answer["left"] = report.left + build_solution.what_is_left(solution, [c.get("description") for c in connections])
     return schema_said(dict(answer, **{"drafts": drafts, "applyInThisOrder": [d["what"] for d in drafts],
                         "unchanged": unchanged,
-                        "said": ("The drafts are under Changes. Problems a draft names that another draft of this "
+                        "said": ("The drafts are under Changes. Proposed is not ready: tell the user what is left (notReady, left, "
+                                 "notProposed), each with what to do. Problems a draft names that another draft of this "
                                  "solution settles go away once that one is applied first, in this order." if drafts else
                                  "Nothing was proposed: the installation has all of it exactly so already.")
                                 + (" Left out, as the installation has them exactly so already: %s." % ", ".join(unchanged) if drafts and unchanged else ""),
@@ -3092,7 +3285,7 @@ def handle(message):
                                 "proposing; apply only on the user's explicit word. To build a connection, a workflow, "
                                 "a calculation or a solution, never write its files by hand: read connection_contract or "
                                 "workflow_parts, make it as data, check it (check_connection, check_workflow_plan, "
-                                "check_calculation, check_solution) until it is ready, then write or propose it. Show money where it matters: "
+                                "check_calculation, check_solution) until nothing stops it, then write or propose it: that does not make it ready, so tell the user what each answer says is left. Show money where it matters: "
                                 "what a change costs, saves or earns."}
     if method == "ping":
         return {}

@@ -21,7 +21,7 @@
     },
     {
       "kind": "refusedNotCaught",
-      "reads": "A step that asks a connected system (callConnector) with no way out for some of the refusals it may give (not found, refused, and for an action not confirmed done).",
+      "reads": "A step that asks a connected system (callConnector) with no way out for some of the refusals it may give (not found, refused, and for an action not confirmed done). Not asked in a workflow that others run where each of them catches it at the step that runs it, unless it also opens cases by itself; the same goes for unansweredStops. Also an action with a way out for exactly UNAVAILABLE and none for exactly NOT_VERIFIED (detail NOT_VERIFIED): no answer coming to it does not mean it was not done, and then the case stops.",
       "effect": "held",
       "attachesTo": ["refused"],
       "said": "If the system refuses “Return the claim to the queue”, nothing in the workflow catches it and the case stops."
@@ -36,11 +36,18 @@
     },
     {
       "kind": "unansweredStops",
-      "reads": "A step whose refusals are caught and lead on, while the system not answering at it is tried again and then stops the case.",
-      "effect": "shown",
-      "needs": "A way to catch the system not answering, which a workflow cannot draw yet; until then it is shown, not held.",
+      "reads": "A step whose refusals are caught and lead on, while nothing catches exactly UNAVAILABLE (workflow.json, errorCodes.unanswered): the system not answering at it is tried again and then stops the case. Asked of reads only: an action nobody answered stopping for a person is the safe way. A draft is held by it only where the live version does not already have it, at the same step of the same system.",
+      "effect": "held",
       "attachesTo": ["unavailable"],
-      "said": "When Damodaran refuses “Read the country's risk premium”, the valuation goes on without it. When Damodaran does not answer at all, the case stops instead."
+      "said": "When Damodaran refuses “Read the country's risk premium”, the valuation goes on without it. When Damodaran does not answer at all, the case stops instead: draw a way out for “Did not answer” too."
+    },
+    {
+      "kind": "unknownTakenForNotDone",
+      "detail": "again, where the same action may be made again; none where it is only told as not done",
+      "reads": "An action that may have been done though nobody can confirm it (NOT_VERIFIED), going on as one that was not, before a person has the case (an approval step, escalate) or the case reads from the same connection: the way out leads to the same action again (the step itself, another step asking for the same operation, an agent handling the case that may take it), unless the operation only sets values (redo: sets); or it leads to the very step the way out for a system that does not answer (UNAVAILABLE) leads to, and comes to writing something, an action, or an end of the case. Both ways leading to a person are not asked about.",
+      "effect": "held",
+      "attachesTo": ["caught"],
+      "said": "When nobody can confirm that “Post the note” was done, the case goes on to do it again, and it may have been done already. Look in the system first, or let a person look."
     },
     {
       "kind": "oneCatchForNamed",
@@ -81,9 +88,9 @@
     {
       "kind": "quietlyReplaced",
       "detail": "the name of the value replaced",
-      "reads": "An expression values.none(X) ? <a fixed number> : X, where X is what a connected system or an agent gave.",
+      "reads": "A value a connected system, an agent or a person gave that, when it is missing, a fixed one takes the place of, at whatever step and however it is written: values.none(X) ? 0 : X, values.any(X) ? X : 0, X == null, empty X, or a sum that counts a missing value as 0. It is followed through the values worked out of it and into the workflows the case runs, and told only when it reaches a calculation, a choice, rules or an action; so is a calculation whose own formula or workbook goes on with a fixed number in place of a missing one, where that reaches a line of its result. It is not told when the case then goes another way that says so: to a person, or to an end or a value that marks it. Not found: a 0 or an empty text an agent itself answers with; a replacement in a calculation with no example values; a mark made through the result of a workbook is not recognised, so such a place may be told though it is marked.",
       "effect": "held",
-      "said": "At “Work out the valuation”, when the country's risk premium is missing, 0 is used and nothing in the workflow says so."
+      "said": "At “Work out the price”, when the weight is missing, 0 is used and nothing in the workflow says so."
     },
     {
       "kind": "givingUpGoesOn",
@@ -113,6 +120,6 @@
       "said": "Row 3 of the approval rules “When people approve” judges “Refund a payment”, which nothing in this workflow does."
     }
   ],
-  "intended": "A person who may make changes live despite scenarios says a question is as intended, and why: POST /api/case-types/{key}/questions/intended, with several questions and one reason at once if they like. The history keeps it as its own kind of change. An access token is refused. A question marked as intended is counted apart, never as answered by a scenario; a question that is gone loses its mark.",
+  "intended": "A person who may make changes live despite scenarios says a question is as intended, and why: POST /api/case-types/{key}/questions/intended, with several questions and one reason at once if they like. The history keeps it as its own kind of change. An access token is refused. A question about values quietly replaced (quietlyReplaced) is answered for exactly the values named, with what replaces each: some may be as intended while the rest stay open, and a value added later or replaced by something else is asked about again. A question marked as intended is counted apart, never as answered by a scenario; a question that is gone loses its mark.",
   "notAnsweredBy": "A scenario. A scenario that goes through the situation a question is attached to covers that obligation, and the question stays open until the drawing changes or a person marks it."
 }

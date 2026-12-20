@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://aglium.com/agentric-os-schema/stand-in.schema.json",
   "title": "A stand-in of a connection's system (stand-in.yaml)",
-  "description": "How a connection's system answers, written down so that the connection can be checked without it (contract-set.json). It lies beside connector.yaml and goes everywhere the connection goes. It says what the system answers when all is well, what it does with the same change twice, how it refuses a sign-in and how it refuses in each way the description names. The faults every system can have (a refusal, nothing found, no answer, an answer that cannot be read) need nothing here: the stand-in answers them by itself. Facts in it are read from the system's own documentation, like the routes', and named in the connector's Sources. It holds no secret and nothing of a customer: every value in it is made up.",
+  "description": "How a connection's system answers, written down so that the connection can be checked without it (contract-set.json). It lies beside connector.yaml and goes everywhere the connection goes. It says what the system answers when all is well, what has to reach it of what was asked, what it does with the same change twice, how it refuses a sign-in, how it refuses in each way the description names, and how it gives the events the connection tells about. The faults every system can have (a refusal, nothing found, no answer, an answer that cannot be read) need nothing here: the stand-in answers them by itself. Facts in it are read from the system's own documentation, like the routes', and named in the connector's Sources. It holds no secret and nothing of a customer: every value in it is made up.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -50,9 +50,14 @@
       "description": "By the operation's name in connector.yaml: how the system answers it. An operation not named here is still put through the faults; the situations that need its answer are shown as not checked.",
       "additionalProperties": {"$ref": "#/$defs/operation"}
     },
+    "events": {
+      "type": "object",
+      "description": "By the source's name in connector.yaml (eventSources): how the system gives its events, so that receiving them is checked too. A source not named here is shown as not checked, event by event.",
+      "additionalProperties": {"$ref": "#/$defs/source"}
+    },
     "checkedBy": {
       "type": "string",
-      "description": "For a connection whose system is not reached over the web (mail, git, a helper of the program that does the work): the test that checks it instead, such as tests/src/test/java/.../EmailRoutesTest.java. The report names it in place of the situations, which are shown as checked by that test."
+      "description": "For a connection whose system is not reached over the web (mail, git, a helper of the program that does the work): the test that checks it instead, such as tests/src/test/java/.../EmailRoutesTest.java. The report names it in place of the situations of the operations, which are shown as checked by that test. Receiving events is not covered by it unless the source says so itself (events, checkedBy)."
     }
   },
   "$defs": {
@@ -63,18 +68,13 @@
       "properties": {
         "arguments": {
           "type": "object",
-          "description": "The arguments the operation is called with in every situation. Unsaid, each argument the description lists is given a made-up value."
+          "description": "The arguments the operation is called with in every situation, as people really give them: an id of the system's own form, a text with quotes and signs in it. Unsaid, each argument the description lists is given a made-up value."
         },
         "request": {
-          "type": "object",
-          "additionalProperties": false,
-          "description": "What the route is expected to send. The stand-in answers only a request that matches; one that does not is answered 404 and the report says what was sent instead.",
-          "properties": {
-            "method": {"type": "string", "enum": ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"]},
-            "path": {"type": "string", "pattern": "^/", "description": "The path, without the address and the query"},
-            "query": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Values the query has to have, by name; others may be there"}
-          }
+          "$ref": "#/$defs/request",
+          "description": "What the route is expected to send. The stand-in answers only a request that matches; one that does not is answered 404 and the report says what was sent instead. Say in terms of the arguments what has to reach the system (${arg.text}): the operation is then called with other values too, and each has to arrive whole. An argument not said so is looked for in what was sent, and shown as not checked where it is not found."
         },
+        "also": {"$ref": "#/$defs/also"},
         "answer": {
           "$ref": "#/$defs/answer",
           "description": "What the system answers when all is well."
@@ -89,6 +89,151 @@
           "description": "For each refusal the description names for this operation (refuses), what the system answers when it happens. A named refusal not given here is shown as not checked.",
           "items": {"$ref": "#/$defs/refusal"}
         }
+      }
+    },
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "A request, by what of it matters: only what is said is looked at. In any value ${arg.<name>} stands for an argument of the operation (${arg.guest.name} for a detail of one) and {{<setting>}} for a setting; they are compared as the system reads them, with nothing escaped.",
+      "properties": {
+        "method": {"type": "string", "enum": ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"]},
+        "path": {"type": "string", "pattern": "^/", "description": "The path, without the address and the query"},
+        "query": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Values the query has to have, by name; others may be there"},
+        "headers": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Headers it has to have, by name; others may be there"},
+        "body": {"description": "What the body has to hold: of a JSON object or of a form the fields that matter, with everything in a list; or the whole text. A number and the same number in quotes are one."}
+      }
+    },
+    "also": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Other requests the route makes on the way (the account read first, the next page, a token), each with its answer. They are looked at first, in this order.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["request", "answer"],
+        "properties": {
+          "request": {"$ref": "#/$defs/request"},
+          "answer": {"$ref": "#/$defs/answer"}
+        }
+      }
+    },
+    "source": {
+      "description": "How the system gives the events of one source: the connection asks it for them (asked), by a route of its own or by the operation the core calls, or the system calls the connection (called). Or the test that checks receiving instead.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["checkedBy"],
+          "properties": {
+            "checkedBy": {"type": "string", "description": "The test that checks how these events are received, for a system not reached over the web or one that gives them in a way that cannot be said here"}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["ordinary"],
+          "not": {"required": ["asked", "called"]},
+          "properties": {
+            "asked": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "The connection asks the system for news.",
+              "properties": {
+                "request": {"$ref": "#/$defs/request", "description": "The request it asks by. Unsaid, every request is one."},
+                "nothing": {"$ref": "#/$defs/answer", "description": "What the system answers when there is nothing new. Needed when a route of the connection asks by itself."}
+              }
+            },
+            "called": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["path"],
+              "description": "The system calls the connection (serves: http).",
+              "properties": {
+                "method": {"type": "string", "enum": ["GET", "POST", "PUT"], "description": "Unsaid, POST"},
+                "path": {"type": "string", "pattern": "^/", "description": "The path after /connections/<connector>, as the route's platform-http: address has it"},
+                "query": {"type": "object", "additionalProperties": {"type": "string"}},
+                "headers": {"type": "object", "additionalProperties": {"type": "string"}, "description": "What every call carries; a secret the system sends to show who it is goes here as {{<setting>}}"},
+                "signature": {
+                  "description": "How the system signs the body of a call; none when it does not and anybody who knows the address may call.",
+                  "oneOf": [
+                    {"const": "none"},
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["header", "secret"],
+                      "properties": {
+                        "header": {"type": "string", "pattern": "^\\S+$", "description": "The header the signature is in, such as X-Hub-Signature-256"},
+                        "secret": {"type": "string", "pattern": "^\\S+$", "description": "The setting holding the secret it is made with, such as shop.webhook-secret"},
+                        "prefix": {"type": "string", "description": "What stands before it, such as sha256="},
+                        "algorithm": {"type": "string", "enum": ["sha256", "sha1", "sha512"], "description": "Unsaid, sha256 (an HMAC of the body)"},
+                        "encoding": {"type": "string", "enum": ["hex", "base64"], "description": "Unsaid, hex"}
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "also": {"$ref": "#/$defs/also"},
+            "ordinary": {
+              "type": "array",
+              "minItems": 1,
+              "description": "Events as they usually come, each with what has to arrive of it. The first is also given twice, and while the platform takes nothing. Give at least three: one, another about the same subject, and another about another subject like the first in all else, such as the same number within its own chat: only then it is seen that two events are never taken for one.",
+              "items": {"$ref": "#/$defs/given"}
+            },
+            "unsupported": {
+              "type": "array",
+              "minItems": 1,
+              "description": "What comes the same way and is no ordinary event: another kind of message, an edit, a receipt. Each is either passed on (gives) or left out on purpose, as the description says to people (leftOut).",
+              "items": {"$ref": "#/$defs/given"}
+            }
+          }
+        }
+      ]
+    },
+    "given": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "One event as the system gives it, and what has to come of it.",
+      "properties": {
+        "said": {"type": "string", "description": "What happened, in words: A customer writes to the bot"},
+        "answer": {"$ref": "#/$defs/answer", "description": "When the system is asked: what it answers with this event in it."},
+        "request": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "When the system calls the connection: what it sends. What called says is added.",
+          "properties": {
+            "method": {"type": "string", "enum": ["GET", "POST", "PUT"]},
+            "path": {"type": "string", "pattern": "^/"},
+            "query": {"type": "object", "additionalProperties": {"type": "string"}},
+            "headers": {"type": "object", "additionalProperties": {"type": "string"}},
+            "body": {"description": "JSON as the system sends it, or text"}
+          }
+        },
+        "taken": {
+          "description": "When the system is asked: the request by which it is told that this event was received, after which it gives it no more (the next question with an offset past it, a delete, an acknowledgement); or never, when it is not told. It must not come before the platform took the event.",
+          "oneOf": [{"const": "never"}, {"$ref": "#/$defs/request"}]
+        },
+        "gives": {
+          "description": "The event that has to arrive, or a list of them, by what of it matters: its type always, and best every value of payload. A detail the description promises and nothing here says is shown as not checked.",
+          "oneOf": [{"$ref": "#/$defs/event"}, {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/event"}}]
+        },
+        "leftOut": {"type": "string", "pattern": "^[a-z][a-zA-Z0-9-]*$", "description": "It is not passed on: the key under which the source says so in connector.yaml (leavesOut)"}
+      },
+      "anyOf": [{"required": ["gives"]}, {"required": ["leftOut"]}],
+      "not": {"required": ["gives", "leftOut"]}
+    },
+    "event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": {"type": "string"},
+        "eventId": {"type": "string"},
+        "tenantId": {"type": "string"},
+        "subjectType": {"type": "string"},
+        "subjectId": {"type": "string"},
+        "occurredAt": {"description": "When it happened, with a zone or in epoch seconds: the same moment said either way is the same"},
+        "payload": {"type": "object"}
       }
     },
     "answer": {

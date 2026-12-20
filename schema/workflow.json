@@ -87,6 +87,11 @@
   "errorCodes": {
     "description": "The codes an error boundary catches (errorEventDefinition errorRef naming an error whose errorCode is one of these), and an event sub-process starts on. A boundary with no code catches every error.",
     "ofBlocks": "Each block ends only with the errors its entry in blocks.json lists, such as NOT_FOUND or REJECTED for callConnector.",
+    "unanswered": {
+      "code": "UNAVAILABLE",
+      "description": "A system that does not answer a callConnector step. The step asks again, and after its last attempt ends with this code only when what catches an ending of it first (a boundary on the step, an event sub-process, a boundary of a sub-process it is in, then the same in the workflow that runs this one) is drawn for exactly this code. A boundary with no code does not count: there the case stops, as it does where nothing catches it.",
+      "mayHaveBeenDone": "UNAVAILABLE says that nothing was done: a read, or an action no attempt of which can have been carried out (connector-contract.json, commands.neverReached). An action no answer came to otherwise may have been done. It never ends with UNAVAILABLE: it ends with NOT_VERIFIED where exactly that is caught beside UNAVAILABLE, else the case stops. So a step that takes an action draws both: repeating it or saying it failed belongs on the way for UNAVAILABLE only, and the way for NOT_VERIFIED goes to a person who looks in the other system, or to a step that reads it there."
+    },
     "refusalWithReason": {
       "form": "<STATUS>_<REASON>",
       "pattern": "^(NOT_FOUND|REJECTED)_[A-Z][A-Z0-9_]*$",

@@ -158,6 +158,10 @@
         "price": {"type": ["number", "string"], "description": "What one call costs in dollars, as the connection suggests; an administrator may set another. 0 when it costs nothing."},
         "takes": {"type": ["string", "number"], "pattern": "^[0-9]+(s|m|h)?$", "description": "How long its work may take when it is more than the usual 15 seconds: 90s, 10m, 1h or seconds; at most 30 minutes."},
         "rememberMinutes": {"type": "integer", "minimum": 1, "description": "Only for a read of something that changes seldom: the same read with the same arguments is answered from memory for so many minutes."},
+        "repeatable": {
+          "type": "boolean",
+          "description": "Of a command: whether sending it again with the same idempotency key is harmless, as it is unless said. false when the system would do it twice and the connection cannot tell that it was done: the command is then sent once, and when no answer comes it is read back (verify) or left to a person as not known to be done"
+        },
         "redo": {
           "oneOf": [
             {"enum": ["sets", "creates", "sends"]},
@@ -216,7 +220,12 @@
       "properties": {
         "name": {"type": "string", "description": "The source's name; a pushed event is sent with exchange property eventSource set to it"},
         "operation": {"type": "string", "description": "For events that are pulled: the operation the core calls with {cursor, limit}, answering {events, nextCursor, hasMore}. Left out for events the connection pushes to direct:agentricos.events.publish."},
-        "events": {"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "The types of event it tells"}
+        "events": {"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "The types of event it tells"},
+        "leavesOut": {
+          "type": "object",
+          "additionalProperties": {"type": "string"},
+          "description": "What comes from the system the same way and is left out on purpose, by a short key, in words for the people who choose the events, such as {\"edits\": \"A message a customer corrects afterwards\"}. What is neither passed on nor named here is lost without anybody knowing, which the contract check looks for (stand-in.schema.json, leftOut)."
+        }
       }
     },
     "event": {

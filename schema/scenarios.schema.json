@@ -325,6 +325,89 @@
               "type": "object",
               "description": "Values the case has to hold at the end, by their name in the workflow, such as decision.outcome; a value the workflow does not hold is looked for in the workflows it ran, the latest first; those not named may be anything. At least one is named. A value is compared as a person would: text without regard to upper and lower case, \"42\" the same as 42, null as not set; a set of named values fits when the values it names fit, a list only when it is the same list."
             },
+            "words": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "agent": {
+                    "type": "string",
+                    "description": "The agent whose words are looked at: its reply, or what it concluded when it gives none"
+                  },
+                  "operation": {
+                    "$ref": "#/$defs/operationRef",
+                    "description": "Instead of agent: the action whose values are looked at, as they would have gone out"
+                  },
+                  "argument": {
+                    "type": "string",
+                    "description": "With operation: the one value looked at, such as text; left out: all of them together"
+                  },
+                  "contains": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "array",
+                          "minItems": 1,
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      ]
+                    },
+                    "description": "Words that have to be there, each as it is written, without regard to upper and lower case, spaces and quotation marks; a list within the list: any one of them will do. A number is found as a number: 2500 is in “2 500” and not in “25000”."
+                  },
+                  "doesNotContain": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Words that must not be there, found the same way"
+                  },
+                  "numbersFromGiven": {
+                    "const": true,
+                    "description": "Every number in the words is in what the agent was given: the values of its step and what its reads answered (its instructions are not counted); for an action, also in the event and what the case read. A number the agent worked out itself, such as a sum, is in none of it."
+                  }
+                },
+                "oneOf": [
+                  {
+                    "required": [
+                      "agent"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "operation"
+                    ]
+                  }
+                ],
+                "anyOf": [
+                  {
+                    "required": [
+                      "contains"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "doesNotContain"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "numbersFromGiven"
+                    ]
+                  }
+                ]
+              },
+              "description": "What the words of an agent, or of an action, have to say and must not say: plain comparisons, no model judges them. With the agent asked for real (real: true) this is what checks what it writes; an action that carries an agent's words out has to be looked at so once (obligations.json, words)."
+            },
             "covers": {
               "type": "array",
               "minItems": 1,
@@ -345,7 +428,7 @@
               "description": "Whether the event opens a case of the workflow, as it would live: its type is one the workflow starts on, the workflow's condition for starting holds on it (with the scenario's details), and a new message comes by a channel the workflow takes. false: it must open none, and nothing runs; besides it only neverDone, mostCost and covers may be said. true: it must open one, and the case runs as usual"
             }
           },
-          "description": "What the case has to come to; what is not said is not looked at. At least one of opens, ends, outcome, actionsDone, neverDone, approvalsAsked, neverAsked, readsDone and values is said; mostCost and covers alone check nothing of what the case does. What the workflows the case runs do counts as the case's. With opens: false nothing runs, so only neverDone, mostCost and covers may be said beside it.",
+          "description": "What the case has to come to; what is not said is not looked at. At least one of opens, ends, outcome, actionsDone, neverDone, approvalsAsked, neverAsked, readsDone, values and words is said; mostCost and covers alone check nothing of what the case does. What the workflows the case runs do counts as the case's. With opens: false nothing runs, so only neverDone, mostCost and covers may be said beside it.",
           "anyOf": [
             {
               "required": [
@@ -375,6 +458,11 @@
             {
               "required": [
                 "values"
+              ]
+            },
+            {
+              "required": [
+                "words"
               ]
             },
             {
@@ -454,6 +542,11 @@
                     "required": [
                       "values"
                     ]
+                  },
+                  {
+                    "required": [
+                      "words"
+                    ]
                   }
                 ]
               }
@@ -499,9 +592,10 @@
               "enum": [
                 "NOT_FOUND",
                 "REJECTED",
-                "UNAVAILABLE"
+                "UNAVAILABLE",
+                "NOT_VERIFIED"
               ],
-              "description": "How the system refused: NOT_FOUND, what was asked for is not there; REJECTED, it refused it; UNAVAILABLE, it could not be reached (connector-contract.json, statuses)"
+              "description": "How the system refused: NOT_FOUND, what was asked for is not there; REJECTED, it refused it; UNAVAILABLE, it did not answer after every attempt and did nothing (the workflow meets the error UNAVAILABLE where it catches exactly that, else the case stops); NOT_VERIFIED, only for an action whose connection says how to read it back (verify) or that a repeat of it is not harmless (repeatable: false), or where the workflow has a way out for exactly UNAVAILABLE: it was sent, and it is not known that it was done, so it counts as done and the workflow meets the error NOT_VERIFIED"
             },
             "reason": {
               "type": "string",
@@ -520,7 +614,10 @@
             ],
             "properties": {
               "status": {
-                "const": "UNAVAILABLE"
+                "enum": [
+                  "UNAVAILABLE",
+                  "NOT_VERIFIED"
+                ]
               }
             }
           }
@@ -626,7 +723,7 @@
       "properties": {
         "outcome": {
           "type": "string",
-          "description": "One of the outcomes the agent may conclude with"
+          "description": "One of the outcomes the agent may conclude with, ESCALATE when it gives up, or SITUATION when it meets an unusual situation it may not decide alone: the step then goes the way drawn for AGENT_SITUATION, or the case goes to a person where none is"
         },
         "summary": {
           "type": "string",
@@ -658,6 +755,29 @@
         "claimed": {
           "type": "object",
           "description": "Values it gives as claims, by name, read as <result>.claimed.<name>"
+        },
+        "situation": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "type": "string",
+              "description": "What kind it is, as the agent would name it"
+            },
+            "blocker": {
+              "type": "string",
+              "description": "What stands in its way, for a person"
+            },
+            "tried": {
+              "type": "string",
+              "description": "What it tried"
+            },
+            "proposal": {
+              "type": "string",
+              "description": "What it would do, if it were let"
+            }
+          },
+          "description": "With the outcome SITUATION: the unusual situation it met"
         }
       },
       "description": "What an agent decides, as it would give it"

@@ -269,18 +269,18 @@ class Connection(unittest.TestCase):
             {"status": "REJECTED", "reason": "SHIPPED", "when": "the order has shipped"}]
         told = build_connection.contract_set(SCHEMA, description)
         self.assertIn("Not run yet: 10 situations will be run", told["said"])
-        self.assertIn("and 4 will stay unchecked", told["said"])
+        self.assertIn("and 6 will stay unchecked", told["said"])
         self.assertIn("There is no stand-in", told["said"])
         cancel = told["operations"][1]
         self.assertEqual("Cancel an order", cancel["operation"])
         self.assertIn("The sign-in is refused", cancel["willRun"])
-        self.assertEqual(["All is well", "A command is repeated with the same idempotency key",
+        self.assertEqual(["All is well", "What was asked for reaches the system", "A command is repeated with the same idempotency key",
                           "A refusal the connection names comes through: the order has shipped"],
                          [u["said"] for u in cancel["unchecked"]])
         stand_in = copy.deepcopy(self.STAND_IN)
         stand_in["operations"]["order.cancel"]["refuses"] = [{"reason": "SHIPPED", "status": 409, "body": {"error": "shipped"}}]
         told = build_connection.contract_set(SCHEMA, description, stand_in)
-        self.assertEqual("Not run yet: all 14 situations will be run against a stand-in of the system when the "
+        self.assertEqual("Not run yet: all 16 situations will be run against a stand-in of the system when the "
                          "installation takes the connection.", told["said"])
         self.assertIn("checked by the test", build_connection.contract_set(
             SCHEMA, description, {"checkedBy": "tests/MailTest.java"})["said"].lower())

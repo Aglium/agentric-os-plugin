@@ -41,6 +41,9 @@ is made of the same few general parts, and you change them through the `agentric
    (`questionsOpen`) hold a change back like a situation not checked, those a person said are as intended
    (`questionsIntended`) and those only shown (`questionsShown`) do not; the rest are plain `warnings`. A new workflow goes in as Test run (`shadow: true`): it records the actions it
    would take and sends none. Going Live is its own, later change.
+   **Never call a workflow or a solution ready because nothing refuses it.** `canBeProposed` and `canBePublished` say only
+   that nothing stops it here. Tell the user everything under `left`, `notReady`, `notShown`, `stillOpen`, `notSeenHere` and
+   `appliedIsNotProven`, each with what to do, and who does it.
 4. **Try a change on its examples before it is applied.** An agent or a workflow may have examples: finished cases
    with a known right answer (`list_examples`). A draft of it is tried on them, by itself when there are 5 or more,
    or with `run_exam` (it costs money on AI, within the installation's limit for one exam, and sends nothing). A
@@ -52,7 +55,7 @@ is made of the same few general parts, and you change them through the `agentric
    are worth adding as examples (`case_examples`, `add_example`); so is a test run case people marked different with
    what they did instead (`compare_case` with `answer`, only on the user's word).
 5. **Apply only on the user's explicit word**, for that draft, after showing what it changes (`get_change` shows what
-   was live and what it makes), how its exam went and the run of its scenarios. If the access has no right to apply, say the draft is ready and that a person applies
+   was live and what it makes), how its exam went, the run of its scenarios and everything still open. If the access has no right to apply, say what is left and that a person applies
    it in the Control Center under Changes. A draft of a workflow whose scenarios have not passed on exactly that
    version is refused; see the working cycle below.
 6. **Say what it is worth.** The installation counts money everywhere: what model calls cost, the people's time saved,
@@ -206,15 +209,40 @@ that matter, before it goes live. So every new workflow and every change of one 
      gone (`marksGone`, with what it said and why it was made): tell the user.
    - The installation also reads the drawing itself, without running it, and asks **questions about how it is
      drawn**: a refusal that goes on as if the system had answered, a value worked out and never used, a missing
-     answer quietly replaced by a fixed number, an agent's giving up sent the way of an outcome, a wait with no time
+     value quietly replaced by a fixed one, an action that may have been done taken for one that was not, an agent's giving up sent the way of an outcome, a wait with no time
      limit, a value set only on some ways. `get_obligations` lists what refuses publishing (`refusesPublishing`), the
      questions open (`questionsOpen`, with the situations they concern), those a person said are as intended, and
      those only shown (money, waits nothing can limit yet). Deal with the questions before writing scenarios: a
      scenario does not answer one, since it may expect the wrong thing. Show each to the user and offer the change of
      the drawing that makes it no longer arise. If the user says the drawing is right as it is, saying it is as
      intended is a person's decision, never yours: an access token is refused. Somebody with the right “Applies
-     changes despite scenarios” does it in the Control Center, saying why; name who.
-   `check_scenarios` until `ready`, then `propose_scenarios` (or `write_scenarios` into a solution).
+     changes despite scenarios” does it in the Control Center, saying why; name who. Never write that reason for them,
+     nor the reason for applying a change despite its scenarios: ask, and pass on their own words.
+   - **A missing value quietly replaced** (`quietlyReplaced`): a value a connected system, an agent or a person gave is
+     missing, and a fixed one takes its place, at any step and however it is written (`values.none(X) ? 0 : X`,
+     `X == null`, a sum that counts a missing value as 0, a formula of a calculation). It is followed through what is
+     worked out of it and into the workflows the case runs, and asked about only when it reaches a calculation, a
+     choice, rules or an action while the case ends as if nothing were missing. Each value is answered for by itself
+     (`values`: which one, what is taken instead, where it goes): some may be as intended while the rest stay open. The
+     honest ways are a way of its own, a person, or saying it in the result.
+   - **What happens without a value** (`missing`) the installation tries by itself after each scenario that passes: the
+     same case again without each value something depends on. Never write a scenario with the value missing for it. What
+     came of it is said value by value (`withoutAValue`). Open: the result changes and nothing says why; it is said only
+     in what goes out, not in how the case ends; it is missing from what goes out, without a word; it could not be tried,
+     or no scenario that passed gives it. Change the workflow for the first three; for the last, add a scenario that
+     gives the value. Not open, and not proven either (`notShown`): the case notices that something is wrong but does not
+     say what is missing (show the user, and let them say whether that is enough), and the scenario cannot tell (add one
+     that gives another value). Told, or nothing changes: settled.
+   - **A system that does not answer** is one of two things in a scenario's `refused.status`: `UNAVAILABLE`, nothing was
+     done (a read, or an action that certainly did not reach the system); `NOT_VERIFIED`, for an action only, it was sent
+     and nobody can confirm it was done, so it counts as done. Try both where an action matters. A read whose refusals
+     lead on while no answer stops the case (`unansweredStops`) is settled by drawing a way out for exactly UNAVAILABLE,
+     never by a scenario.
+   - **What an agent writes** and the workflow sends out is looked at with `expect.words`: what has to be in it, what must
+     not, and that every number in it was given (`numbersFromGiven`). It checks the agent only when the agent is asked for
+     real. An agent that meets a situation it may not decide alone concludes `SITUATION` (`situation`: kind, blocker, tried,
+     proposal).
+   `check_scenarios` until `canBeProposed`, then `propose_scenarios` (or `write_scenarios` into a solution).
    Scenarios you write are suggestions: only scenarios a person approved hold a change back. You never approve criteria
    yourself. **Approving needs the person's explicit word, every time:**
    - Show the user each scenario in full as it is worded now (`get_scenarios`): what starts the case, what the systems
@@ -287,10 +315,21 @@ never can. Tell the user who may; never ask them to override so that you are don
 A new workflow has nothing to be compared with yet, and every run on a real installation costs the user a round of
 applying drafts, starting programs and reading cases. So the first version is made right before it is run:
 
-1. **Ask before building.** Before the first draft, agree with the user, in their words and on one page: what opens a
+1. **Ask what is usually forgotten.** Besides what the user tells you, ask, as far as it applies, and never fill in an
+   answer yourself:
+   - What comes that is not a text message: a voice message, a picture, a file, a sticker, an edit of an earlier message?
+   - Does it also come from groups, and is the assistant to answer there, or only one to one?
+   - What if the customer writes again while their case is still open? Today the second message is only noted on the
+     case: it opens no case of its own, and a step that does not wait for it does not read it. Say so, and agree what to do.
+   - Who is told when a case stops, and how soon does somebody have to look?
+   - What is to happen when a system does not answer: wait, go on without it, or a person? And when an action may have
+     been done and nobody can confirm it: who looks?
+   - What is to happen when a value is missing (no weight, no price, no address)? If going on is right, what does the
+     result say about it?
+   Then **agree on it before building.** Before the first draft, agree with the user, in their words and on one page: what opens a
    case and for which subject; what "done" is and how it is seen in the system; what must never happen (sending twice,
    acting on a subject somebody else is already working on, spending more than a limit); which steps need a person and
-   who that is; what each connected system answers when it refuses; and which test data and stand-in systems the first
+   who that is; what was answered above; what each connected system answers when it refuses; and which test data and stand-in systems the first
    runs will use. Ask what you cannot find out yourself, a few questions at a time, and have the user confirm the page.
    Build from that page; when it changes, say so.
 2. **Say what you checked and what you guess.** A fact the user is about to act on (choose an option, ask somebody for
@@ -326,13 +365,18 @@ installation is reached (then the installation checks again when a draft is prop
 - **A connection**: `connection_kinds` (is it of a known kind? then it offers what every one of the kind does),
   `connection_contract` (what routes rely on), `camel_components` and `camel_doc` (a component's address and options,
   an EIP, a language), then the description as an object shaped like connector.yaml and the routes as a list shaped
-  like Camel's YAML DSL. `check_connection` until `ready`, then `write_connection` into a folder, or
+  like Camel's YAML DSL. `check_connection` until `canBeProposed`, then `write_connection` into a folder, or
   `propose_connection` as a draft. Every connection is put through a set of situations against a stand-in of its
   system before it ships: the system refusing, finding nothing, not answering, answering something that cannot be
-  read, refusing the sign-in, a command repeated with the same key, and each refusal it names. Write its stand-in
+  read, refusing the sign-in, a command repeated with the same key, each refusal it names, every argument reaching the
+  system whole, and its events arriving whole, once, told apart, and not lost when the platform cannot take them or
+  receiving stops. A command whose repeat is not harmless says `repeatable: false`; what cancels one goes inside `redo`
+  (`{kind: creates, undo: {operation, arguments}}`), never beside it. What a source of events also receives and does not
+  pass on is named under its `leavesOut`, in words for the people who choose the events. Write its stand-in
   (`standIn`, kept as stand-in.yaml beside connector.yaml) from the system's documentation, with made-up values only:
   what the system answers each operation, what it answers the same change twice (`twice`; unsaid, it is taken to do
-  it again), where it takes a repeat key (`idempotency`), how it refuses a sign-in, and what it answers for each named
+  it again), what each request has to carry (`request`, with `${arg.<name>}` where an argument goes), how it gives its
+  events (`events`: ordinary ones and those not supported), where it takes a repeat key (`idempotency`), how it refuses a sign-in, and what it answers for each named
   refusal. `check_connection` checks it and says in `contractSet` which situations will run and which stay unchecked
   until the stand-in says what they need. A system that does not let the connection in (a wrong or withdrawn key) is
   refused with `Refusal$NotLetIn` in words that send the person to the connection's settings: the caller is told the
@@ -370,8 +414,16 @@ installation is reached (then the installation checks again when a draft is prop
   `<STATUS>_<REASON>` (`REJECTED_SIGNED_OUT`), under `onError`; the check lists the codes it does not catch, which
   end where their status does (or stop the case when nothing catches that), and refuses a reason the operation does
   not name. Catching `REJECTED` still catches every rejection not caught by its own code.
-  `check_workflow_plan` until `ready` (give the solution and connections being built, so their agents, texts, rules and
-  operations count), then `write_workflow` into the solution's folder or `propose_workflow` as a draft: a new workflow in
+  **No answer** has codes of its own. `UNAVAILABLE`: the system did not answer and certainly did nothing. `NOT_VERIFIED`: an
+  action may have been done and nobody can confirm it. `"*"` catches any error but `UNAVAILABLE`: where that is not caught by
+  name, the case stops. On a step that takes an action, draw `NOT_VERIFIED` beside `UNAVAILABLE` and lead it to a person or
+  to a look in the same system; only the way for `UNAVAILABLE` may repeat the action or say it was not done.
+  **A missing value** replaced by a fixed one is a problem of the plan, with the ways to treat it honestly (`waysOut`). Show
+  it to the user and change the plan. Only if the user, told what happens, says it is meant, write
+  `meantToReplace: [{from, value, with, why}]` on that step, with `why` in their words: never make the reason up, and never
+  offer one for them to nod at. The installation asks about it all the same, and a person answers it there.
+  `check_workflow_plan` until `canBeProposed` (give the solution and connections being built, so their agents, texts, rules and
+  operations count), tell the user what is `left`, then `write_workflow` into the solution's folder or `propose_workflow` as a draft: a new workflow in
   Test run, one the installation has in Test run or Live as it is.
   Say on the steps that do a person's work how long it takes (`byHandMinutes`, `byHandRole`). On a `handleCase` step whose cases a person finishes by hand, say what that person does
   (`forPeople`, one sentence that starts with a verb): the Inbox shows it as what to do.
@@ -394,7 +446,7 @@ installation is reached (then the installation checks again when a draft is prop
   case done again from such a step starts again from the step that ran it. A workflow with such a step is not yet tried
   on examples (exams, `try_workflow_draft`): try each workflow it runs on its own, and the whole on a case in Test run.
 - **A calculation** written line by line: its lines as data shaped like calculation.schema.json; `check_calculation`
-  until `ready`, then `write_calculation` into the solution's folder, or `propose_change` kind calculation. A line of
+  until `canBeProposed`, then `write_calculation` into the solution's folder, or `propose_change` kind calculation. A line of
   words (a company's name, a country, a ticker) is `type: text`: given by the step, one value, never a check or an
   assumption; a workflow reads it back as words.
 - **A workflow's scenarios**: from the acceptance criteria the user confirmed (the working cycle), as data shaped like
@@ -408,15 +460,15 @@ installation is reached (then the installation checks again when a draft is prop
   approve with values changed (`{approve: {changes, reason}}`) or take the case over (`takesOver`); `mostCost` is in
   dollars. A tenant's own
   version of a workflow carries no scenarios: they are kept for the workflow every tenant shares.
-  `check_scenarios` until `ready`, then `write_scenarios` into the solution's folder (scenarios/<workflow key>.json,
+  `check_scenarios` until `canBeProposed`, then `write_scenarios` into the solution's folder (scenarios/<workflow key>.json,
   named under the workflow's entry in solution.yaml as `scenarios`; `propose_solution` proposes them with the
   workflow) or `propose_scenarios` as a draft. A scenarios file in YAML, written by hand, is taken as it is: the
   solution's check only sees that it is there, and it is proposed on its own with `propose_scenarios`.
-- **A table of rules**: a plan of inputs (what each column looks at), outputs and rows; `check_rules` until `ready`,
+- **A table of rules**: a plan of inputs (what each column looks at), outputs and rows; `check_rules` until `canBeProposed`,
   then `write_rules` into the solution's folder or `propose_rules`. A workflow's policy is such a table (`policy:
   true`) answering `verdict` (AUTO, NEEDS_APPROVAL or DENY) with a row for every command the workflow can send.
 - **A solution**: its folder holds solution.yaml, workflows/, rules/ (DMN), texts/, calculations/, scenarios/. Write the workflows with
-  `write_workflow`, their scenarios with `write_scenarios`, its rules with `write_rules`, then `check_solution` and `write_solution` (what each workflow is obliged to have checked is worked out only once the solution is proposed: then `get_obligations` with each workflow's draft), and `propose_solution` to send
+  `write_workflow`, their scenarios with `write_scenarios`, its rules with `write_rules`, then `check_solution` (it never says the solution is ready: pass on everything under `left`) and `write_solution` (what each workflow is obliged to have checked is worked out only once the solution is proposed: then `get_obligations` with each workflow's draft), and `propose_solution` to send
   it all as drafts, in the order they are to be applied. New workflows start in Test run (`shadow: true`); one the
   installation has keeps Test run or Live as it is. What the installation has exactly so already gets no draft and is
   listed under `unchanged`: tell the person only what really changes. A workflow's scenarios in JSON are proposed right after

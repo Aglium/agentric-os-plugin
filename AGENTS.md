@@ -18,9 +18,10 @@ installation decides what a token may do; the plugin only passes things on.
 |---|---|
 | `server/agentric_os_mcp.py` | The MCP server: tools over the installation's API |
 | `server/build_connection.py`, `build_workflow.py`, `build_rules.py`, `build_calculation.py`, `build_solution.py` | Building connections, workflows, tables of rules, calculations and solutions from the schema, and checking them |
-| `server/schema_files.py`, `schema_check.py`, `yaml_out.py` | The schema (the installation's, else `schema/`), checking against JSON Schema, writing YAML |
+| `server/drawing.py`, `missing_values.py`, `expressions.py`, `unanswered.py` | Reading a workflow's drawing without running it: where a missing value is replaced by a fixed one, and where a system that does not answer is taken for one that did nothing. They follow the installation's own derivation; when that changes, so do they |
+| `server/schema_files.py`, `schema_check.py`, `yaml_out.py` | The schema (the installation's, else `schema/`), checking against JSON Schema, writing YAML and reading back what it wrote |
 | `schema/` | The schema the plugin carries, copied from `agentric-os-schema` by `ci/sync-schema.sh`; not edited here |
-| `server/test_agentric_os_mcp.py`, `server/test_building.py` | Its checks (standard library `unittest`) |
+| `server/test_agentric_os_mcp.py`, `test_building.py`, `test_honest_building.py`, `test_missing_values.py` | Its checks (standard library `unittest`) |
 | `skills/agentric-os/SKILL.md` | How an agent should work with an installation |
 | `commands/` | `/agentric-status`, `/agentric-change` |
 | `.claude-plugin/`, `.mcp.json` | Plugin and marketplace descriptions |

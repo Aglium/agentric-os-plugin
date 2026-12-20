@@ -12,6 +12,8 @@ import xml.etree.ElementTree as ElementTree
 
 import schema_check
 import build_scenarios
+import build_workflow
+import drawing
 import yaml_out
 from build_workflow import Report, runs_again
 
@@ -59,6 +61,42 @@ def solution_calls(folder, solution):
     return calls
 
 
+def world_of(folder, solution, known=None, read=None):
+    """What the solution's files say beside one workflow: its other workflows, tables of rules, calculations and texts. What
+    a file does not give is asked of the installation through read (see drawing.World); a file that cannot be read is left
+    out here, as check() says it."""
+    known, solution = known or {}, solution if isinstance(solution, dict) else {}
+    folder = os.path.abspath(os.path.expanduser(folder)) if folder else None
+
+    def text(name):
+        with open(os.path.join(folder, *str(name).split("/")), encoding="utf-8-sig") as f:
+            return f.read()
+
+    def each(items, read_one):
+        for item in solution.get(items) or [] if folder else []:
+            try:
+                read_one(item)
+            except (OSError, ValueError, KeyError, TypeError, AttributeError, ElementTree.ParseError):
+                continue
+
+    processes, workflows, tables, calculations, texts = {}, dict(known.get("processes") or {}), {}, {}, {}
+
+    def workflow(item):
+        workflows[item["key"]] = item["processKey"]
+        processes[item["processKey"]] = drawing.Model(text(item["process"]))
+
+    def calculation(item):
+        lines = yaml_out.read(text(item["file"]))["lines"]
+        if all(isinstance(line, dict) for line in lines):
+            calculations[item["key"]] = lines
+
+    each("caseTypes", workflow)
+    each("decisions", lambda name: tables.update(drawing.tables_in(text(name))))
+    each("calculations", lambda item: calculation(item) if str(item["file"]).lower().endswith((".yaml", ".yml")) else None)
+    each("texts", lambda item: texts.update({item["key"]: text(item["file"])}))
+    return drawing.World(processes, workflows, tables, calculations, texts, known.get("connections"), read)
+
+
 def workflows_in_order(case_types, calls):
     """The solution's workflows, each after the workflows it runs, so that every draft applied in this order finds the
     workflows it runs already published. A circle is kept in the order given (and refused by check)."""
@@ -85,7 +123,8 @@ def workflows_in_order(case_types, calls):
 
 def check(schema, folder, solution, known=None):
     """What is wrong with a solution in a folder. known: what the installation offers ({"connections": {name:
-    {operation: kind}}, "agents": set, "texts": set, "rules": set, "calculations": set}, each left out when unknown)."""
+    {operation: kind}}, "agents": set, "texts": set, "rules": set, "calculations": set, "world": what there is beside a
+    workflow (world_of)}, each left out when unknown)."""
     report = Report()
     known = known or {}
     folder = os.path.abspath(os.path.expanduser(folder))
@@ -151,6 +190,7 @@ def check(schema, folder, solution, known=None):
                 report.problem(where, "names the agent “%s”, which is not there" % other)
 
     calls = solution_calls(folder, solution)
+    world = known.get("world") or world_of(folder, solution, known, known.get("read"))
     run_by_others = set().union(*calls.values()) if calls else set()
     workflows = None if known.get("workflows") is None else set(known["workflows"])
     if workflows is not None:
@@ -174,7 +214,7 @@ def check(schema, folder, solution, known=None):
         elif case_type.get("scenarios"):
             check_scenarios_file(schema, report, folder, case_type,
                                  {"connections": connections, "agents": agents if known.get("agents") is not None else None,
-                                  "refuses": known.get("refuses")})
+                                  "refuses": known.get("refuses"), "operations": known.get("operations")})
         else:
             report.warn(where, "has no scenarios: nothing shows that a change of it still does what it must. Write the "
                                "situations it has to handle (write_scenarios) and name the file under scenarios")
@@ -220,7 +260,64 @@ def check(schema, folder, solution, known=None):
             for connection in named.get("connector", []):
                 if connection not in connections:
                     report.problem(where, "a step calls the connection “%s”, which is not there" % connection)
+        _check_silences(path, case_type, world, known, report)
     return report
+
+
+def _check_silences(path, case_type, world, known, report):
+    """What a workflow of the solution would do without a word, as build_workflow says it of a plan, read from its file."""
+    with open(path, encoding="utf-8-sig") as f:
+        xml = f.read()
+    model = drawing.Model(xml)
+    build_workflow.say_silences(case_type["processKey"], model, world.beside(case_type["processKey"], model), drawing.meant_in(xml),
+                                known, report, lambda step: "caseTypes[%s]%s" % (case_type["key"], ".steps[%s]" % step.id if step else ""))
+
+
+def what_is_left(solution, connections=None):
+    """What stands between a solution nothing stops from being proposed and one that is ready to work, each with what to
+    do: what only its scenarios, the installation, a person or a live run settles."""
+    left = []
+
+    def leave(where, what, to_do):
+        left.append({"where": where, "what": what, "toDo": to_do})
+
+    for c in connections or []:
+        name = c.get("connector") if isinstance(c, dict) else None
+        if name:
+            leave("the connection %s" % name, "It has not been tried: how its routes take a refusal, no answer or an answer that "
+                  "cannot be read shows against a stand-in of its system, which the installation runs on the draft",
+                  "propose it, then read check_connection with the draft's changeId until everything there passed")
+    for c in solution.get("calculations") or []:
+        leave("the calculation %s" % c["key"], "It is not proposed with the solution, and nothing has worked it out yet",
+              "propose it with propose_change (kind calculation), and try it on values whose result the person knows "
+              "(try_calculation)")
+    for c in solution.get("caseTypes") or []:
+        named = "the workflow %s" % c["key"]
+        if c.get("tenantId"):
+            leave(named, "It is a tenant's own version, which carries no scenarios of its own",
+                  "read get_obligations with its draft's changeId: what is open there holds it back")
+        elif c.get("scenarios"):
+            leave(named, "Its scenarios are written, not run: nobody has seen yet what the workflow does in them",
+                  "once proposed, run them on the draft (run_scenarios with its changeId), show the person what each came to and have "
+                  "them approved; then read get_obligations with the changeId: every situation and question still open there, the "
+                  "values nobody has tried it without included, is left too")
+        else:
+            leave(named, "It has no scenarios, so nothing shows what it does in any situation",
+                  "write the situations it has to handle with the person (write_scenarios), a system that refuses and one that does "
+                  "not answer among them. A value that is missing needs none: the installation tries that itself beside each "
+                  "scenario that passes")
+        leave(named, "How the real systems answer and what the agents decide on real cases shows only in a live run",
+              "apply it in Test run, where it records what it would do and sends nothing, and look at real cases with the person "
+              "before it goes Live")
+    return left
+
+
+def standing_said(report, left):
+    """How a checked solution stands, in a sentence that never says more than is known."""
+    if report.problems:
+        return "It cannot be proposed yet: %d thing%s to fix first." % (len(report.problems), "" if len(report.problems) == 1 else "s")
+    return ("Nothing found here stops it being proposed. That does not make it ready to work: %d thing%s left, each with what to do. "
+            "Tell the person what is left; do not call it ready." % (left, " is" if left == 1 else "s are"))
 
 
 def read_scenarios(folder, name):

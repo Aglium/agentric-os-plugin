@@ -4,7 +4,10 @@ Scenarios are what a workflow has to do, written as situations it is tried on: w
 systems, the agents and the people answer in it, and what the case has to come to. They are given as data shaped like
 scenarios.schema.json, {scenarios: [...]}, and checked against the schema and for what the schema says only in words:
 every scenario has a name of its own and says at least one thing the case has to come to besides what it may cost, an
-operation answers or refuses but not both, and nothing has to be done and never done at once. When the installation's
+operation answers or refuses but not both, and nothing has to be done and never done at once. A system that does not
+answer is refused: UNAVAILABLE (nothing was done) or, for an action only, NOT_VERIFIED (it was sent, and nobody can confirm
+it was done). No scenario is written for a value that is missing: the installation tries that by itself after each scenario
+that passes. When the installation's
 connections and agents are known, every operation and agent named has to be one of them. When the workflow's plan is
 given, every agent it asks has to be named in every scenario: one not named is a gap, and the scenario fails instead
 of asking it, so that no scenario spends money or changes its result by forgetting one. The installation checks them again when they are
@@ -25,7 +28,7 @@ def scenarios_of(given):
     return given
 
 
-EXPECTED = ("opens", "ends", "outcome", "actionsDone", "neverDone", "approvalsAsked", "neverAsked", "readsDone", "values")
+EXPECTED = ("opens", "ends", "outcome", "actionsDone", "neverDone", "approvalsAsked", "neverAsked", "readsDone", "values", "words")
 
 
 # how a scenario may play an agent, by how the workflow asks it
@@ -129,10 +132,24 @@ def arguments_taken(plan, ref):
     return taken if found else None
 
 
+def catches_unanswered(plan, ref):
+    """Whether a step of the plan that takes the action ref has a way out for exactly UNAVAILABLE; None when the plan does
+    not show it: there is none, no step takes the action, or another workflow or an agent may take it."""
+    if not plan or runs_others(plan) or "." not in ref:
+        return None
+    connection, operation = ref.split(".", 1)
+    steps = [s for s in plan.get("steps") or [] if isinstance(s, dict)]
+    taking = [s for s in steps if s.get("block") == "callConnector" and (s.get("fields") or {}).get("connector") == connection
+              and (s.get("fields") or {}).get("operation") == operation]
+    if not taking or any(s.get("block") == "handleCase" for s in steps):
+        return None
+    return any("UNAVAILABLE" in (s.get("onError") or {}) for s in taking)
+
+
 def check(schema, given, known=None, plan=None):
     """What is wrong with a workflow's scenarios and what is worth knowing, as a report. known: what the installation
     or the solution offers ({"connections": {name: {operation: kind}}, "agents": set, "refuses": {name: {operation:
-    [{status, reason, when}]}}, each left out when unknown);
+    [{status, reason, when}]}}, "operations": {name: {operation: its declaration}}, each left out when unknown);
     plan: the workflow's plan, to check that every agent it asks is named."""
     report = Report()
     known = known or {}
@@ -159,7 +176,7 @@ def check(schema, given, known=None, plan=None):
             name = str(scenario.get("name") or "").strip()
             alone = [k for k in ("mostCost", "covers") if expect.get(k) not in (None, [])]
             report.problem("scenarios[%s]" % (name or i), "%s says nothing the case has to come to%s: say at least one "
-                           "of opens, ends, outcome, actionsDone, neverDone, approvalsAsked, neverAsked, readsDone or values"
+                           "of opens, ends, outcome, actionsDone, neverDone, approvalsAsked, neverAsked, readsDone, values or words"
                            % ("The scenario “%s”" % name if name else "Scenario %d" % (i + 1),
                               " (%s alone check%s nothing of what the case does)" % (" and ".join(alone), "" if len(alone) > 1 else "s")
                               if alone else ""))
@@ -184,6 +201,8 @@ def check(schema, given, known=None, plan=None):
             what = ("%s is not the id of a situation the workflow is obliged to have checked: take it as get_obligations "
                     "gives it, <workflow>/<step>/<kind>[:<detail>], such as orderThanks/send/approval:declined"
                     % what.split(" is not written", 1)[0])
+        elif where.endswith(".refused") and what.startswith("is written in a way it cannot be"):
+            what = "gives a reason with UNAVAILABLE or NOT_VERIFIED: a system that does not answer gives no reasons, leave it out"
         elif what == "has to be “True”":
             what = "is only ever true: leave it out otherwise"
         report.problem(where or "scenarios", what)
@@ -234,6 +253,26 @@ def check(schema, given, known=None, plan=None):
                                ("it names %s" % ", ".join("%s under %s" % (r.get("reason"), r.get("status")) for r in listed)
                                 if listed else "it names no reasons")))
 
+    def not_confirmed(entry, at, called):
+        """An action nobody can confirm (NOT_VERIFIED): only one that may end so, as the installation checks."""
+        if (entry.get("refused") or {}).get("status") != "NOT_VERIFIED":
+            return
+        ref = entry["operation"]
+        connection, name = ref.split(".", 1)
+        if ((connections or {}).get(connection) or {}).get(name) == "read":
+            report.problem(at, "%s has “%s” not confirmed (NOT_VERIFIED), but it only reads, so nothing was done that could need "
+                               "confirming: a read nobody answers is UNAVAILABLE" % (called, ref))
+            return
+        declared = ((known.get("operations") or {}).get(connection) or {}).get(name)
+        if declared is not None and not declared.get("verify") and declared.get("repeatable") is not False \
+                and catches_unanswered(plan, ref) is False:
+            report.problem(at, "%s has “%s” not confirmed (NOT_VERIFIED), which it never is here: its connection neither says how to "
+                               "read it back (verify) nor that a repeat of it is not harmless (repeatable: false), and the workflow "
+                               "has no way out for exactly UNAVAILABLE at it. Use UNAVAILABLE, or draw that way out" % (called, ref))
+        elif ref in ((scenario.get("expect") or {}).get("neverDone") or []):
+            report.problem(at, "%s has “%s” not confirmed (NOT_VERIFIED) and says it must never be done: sent and not confirmed, it "
+                               "counts as done. When nothing was done, the system is UNAVAILABLE" % (called, ref))
+
     seen = {}
     for i, scenario in enumerate(scenarios["scenarios"]):
         name = str(scenario.get("name") or "").strip()
@@ -256,6 +295,7 @@ def check(schema, given, known=None, plan=None):
             where = "%s.world.connections[%d]" % (at, j)
             operation(entry["operation"], where, called)
             refusal_reason(entry, where, called)
+            not_confirmed(entry, where, called)
             if entry.get("afterAction"):
                 operation(entry["afterAction"], where, called, action=True)
             same = (entry["operation"], json.dumps(entry.get("when"), sort_keys=True), entry.get("afterAction"))
@@ -289,6 +329,9 @@ def check(schema, given, known=None, plan=None):
                                    "most (expect.mostCost, in dollars)" % (called, key))
             decides = play.get("decides")
             for decision in decides if isinstance(decides, list) else [decides] if decides else []:
+                if decision.get("situation") is not None and decision.get("outcome") != "SITUATION":
+                    report.problem(where, "%s describes an unusual situation the agent “%s” met, but not the outcome SITUATION it "
+                                          "then gives: say both, or neither" % (called, key))
                 for command in decision.get("commands") or []:
                     operation(command["operation"], where, called, action=True)
             checks = play.get("checks")
@@ -368,6 +411,23 @@ def check(schema, given, known=None, plan=None):
             elif expect.get("approvalsAsked"):
                 report.problem("%s.expect" % at, "%s says nobody is asked to approve anything (neverAsked: any), and "
                                                  "lists approvals asked" % called)
+        for j, words in enumerate(expect.get("words") or []):
+            where = "%s.expect.words[%d]" % (at, j)
+            agent = words.get("agent")
+            if words.get("operation"):
+                operation(words["operation"], where, called, action=True)
+            elif words.get("argument"):
+                report.problem(where, "%s looks at the value “%s” of an agent's words: a value is one of an action (operation), an "
+                                      "agent's words are looked at whole" % (called, words["argument"]))
+            if agent and all_known and agent not in asked:
+                report.problem(where, "%s looks at the words of the agent “%s”, which the workflow does not ask" % (called, agent))
+            elif agent in (world.get("agents") or {}) and not world["agents"][agent].get("real"):
+                report.warn(where, "%s looks at the words of the agent “%s”, which the scenario itself writes: that checks the scenario, "
+                                   "not the agent. Ask it for real (real: true, with mostCost) to check what it writes" % (called, agent))
+            either = {w.lower() for w in words.get("contains") or [] if isinstance(w, str)} & {
+                w.lower() for w in words.get("doesNotContain") or []}
+            if either:
+                report.problem(where, "%s says “%s” has to be in the words and must not be" % (called, sorted(either)[0]))
         for read in expect.get("readsDone") or []:
             operation(read["operation"], "%s.expect.readsDone" % at, called)
         done = [a["operation"] for a in expect.get("actionsDone") or []]

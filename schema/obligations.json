@@ -25,7 +25,7 @@
     {
       "kind": "caught",
       "detail": "the error code the boundary catches, any for one that catches every error; for a refusal the connection names (connector.schema.json, refuses) that the boundary catches only by its plain status, or as any error, that code and the reason: <STATUS>:<REASON> or any:<REASON>, such as REJECTED:SIGNED_OUT",
-      "of": "an error boundary on a step: a refusal, an approval turned down, a calculation that could not be done, a person taking a case over, an unusual situation. For a callConnector step whose operation names refusals, also one for each named refusal: caught:<STATUS>_<REASON> where a boundary catches it by its own code (workflow.json, errorCodes), else caught:<STATUS>:<REASON> (or caught:any:<REASON>) of the boundary that catches its status, which says the refusal ends up where any refusal of that status does",
+      "of": "an error boundary on a step: a refusal, an approval turned down, a calculation that could not be done, a person taking a case over, an unusual situation. For a callConnector step whose operation names refusals, also one for each named refusal: caught:<STATUS>_<REASON> where a boundary catches it by its own code (workflow.json, errorCodes), else caught:<STATUS>:<REASON> (or caught:any:<REASON>) of the boundary that catches its status, which says the refusal ends up where any refusal of that status does. Only an error the step may end in as things are published: none for NOT_VERIFIED where the connection neither says how to read the action back nor that a repeat of it is not harmless (repeatable: false), and the workflow has no way out for exactly UNAVAILABLE there, for APPROVAL_REQUIRED and DENIED where the approval rules never ask a person or forbid the action, and for an answer of an agent no step ends in; what only such a catch leads to is not counted either, and all of it comes back when the rules or the connection change",
       "holds": true,
       "said": "the step ending in that error, which the workflow catches; for a named refusal, in the words of its when",
       "goneThroughWhen": "the run takes the way out of the boundary; for an obligation that names a reason, after the system refused with that reason"
@@ -39,17 +39,17 @@
     },
     {
       "kind": "refused",
-      "detail": "none for a plain refusal; <STATUS>_<REASON>, such as REJECTED_SIGNED_OUT, for a refusal the connection names that nothing catches, neither by its own code nor by its status",
-      "of": "a callConnector step some of whose refusals (NOT_FOUND, REJECTED, and NOT_VERIFIED for an action) nothing catches; one more for each named refusal of its operation that nothing catches",
+      "detail": "none for a plain refusal; <STATUS>_<REASON>, such as REJECTED_SIGNED_OUT, for a refusal the connection names that nothing catches, neither by its own code nor by its status; NOT_VERIFIED for an action with a way out for exactly UNAVAILABLE and none for exactly NOT_VERIFIED, when the plain one does not already say it",
+      "of": "a callConnector step some of whose refusals (NOT_FOUND, REJECTED, and NOT_VERIFIED for an action its connection says how to read back or says is not harmless to repeat) nothing catches; one more for each named refusal of its operation that nothing catches",
       "holds": true,
       "said": "the system refusing at that step (for a named refusal, in the words of its when), which nothing in the workflow catches, so the case stops",
       "goneThroughWhen": "the system refuses so at that step; a refusal with a reason also goes through the plain one"
     },
     {
       "kind": "unavailable",
-      "of": "every callConnector step",
+      "of": "every callConnector step with no boundary of its own for exactly UNAVAILABLE; one that has it is obliged to caught:UNAVAILABLE instead",
       "holds": true,
-      "said": "the system not answering at that step: it is tried again, then the case stops",
+      "said": "the system not answering at that step: it is tried again, then the case stops, or goes on by the way drawn around the step for exactly that",
       "goneThroughWhen": "the system answers UNAVAILABLE at that step"
     },
     {
@@ -87,7 +87,7 @@
     {
       "kind": "rules",
       "detail": "<table>:<the row's id>, or <table>:none",
-      "of": "each row of each table a decide step asks, and each row of the approval rules that may judge the action of a callConnector step; none, when no row of a table fits everything",
+      "of": "each row of each table a decide step asks, and each row of the approval rules that may judge the action of a callConnector step; none, when no row of a table fits everything: a row of the approval rules that names just this action, or its connection, and nothing else fits every such action",
       "holds": "a row of the approval rules, a row of a table whose answer chooses the workflow a step runs, and none; the rows of other tables are shown and do not hold, since the ways after the step hold what they change",
       "said": "that row deciding, or no row fitting",
       "goneThroughWhen": "that row decides at that step, or none does"
@@ -115,7 +115,7 @@
       "holds": true,
       "said": "the agent running out of time, moves or money, so the case goes to a person",
       "goneThroughWhen": "the step hands the case over because that limit was reached",
-      "onlyLive": "when the step is put together of blocks"
+      "onlyLive": "when the step is put together of blocks; spend always: an agent a scenario gives its moves spends nothing"
     },
     {
       "kind": "comes",
@@ -144,6 +144,21 @@
       "holds": true,
       "said": "an event of a type it starts on opening no case, since the condition does not hold",
       "goneThroughWhen": "the run ends with no case opened"
+    },
+    {
+      "kind": "words",
+      "of": "a callConnector step whose action is given what an agent wrote (its reply or its conclusion, as it is or put into a text by a writeText step), and a runAgent or handleCase step whose agent takes actions itself: one for a step",
+      "holds": true,
+      "said": "what the agent writes going out, looked at with its model answering for real",
+      "goneThroughWhen": "the agent is asked for real (real: true), the action carries out what it wrote, and the scenario looks at the words of that agent or of that action (expect.words)"
+    },
+    {
+      "kind": "missing",
+      "detail": "decision or action: what depends on the values",
+      "of": "a step that asks an agent (runAgent) or a connection (callConnector) for values something depends on: one for the values a calculation, a choice or rules depend on (decision), one for those only an action is given (action)",
+      "holds": true,
+      "said": "a value the step gives not being there",
+      "goneThroughWhen": "no scenario is written for it: after a scenario that passes, approved or not, the installation runs its case again without each such value the case had and used, and once with the whole answer of the step empty, its agents saying what they said and no model asked. What comes out is compared with the same case with every value there. It is gone through when the case stops, goes to a person or waits where with the value it did not or did so at another step (one that only waits elsewhere, though it waited with the value too, is a change), or ends with words that name the value (or the step that gives it) and say it is missing, and when something on the way is different but nothing the case ends with, works out or sends out. A case that goes to the same step of a person with the value there too tells nothing by it and is compared like any other. It stays open when anything the case ends with, works out or sends out is different with nothing new said, when the new words are only in an action or stand in the place of what it said before, when an action went out otherwise before the case went to a person, and when only an action is given the value and nothing says it is missing. Two ways of it hold nothing and are listed apart: noticed, when the case ends as it did with more words that do not name what is missing, and cannot tell, when nothing at all is different, so that a scenario with another value is needed; what another scenario that passes shows takes its place. Values the drawing shows to be stopped or told of are shown by one run for all that lead to the same places; a value no scenario that passes gives and uses is named, with the scenario to add. It shows what the workflow does when the value is not there, not whether an agent leaves it out when what it looks for is not there"
     }
   ],
   "calledWorkflows": "A step that runs another workflow (callActivity) brings in that workflow's obligations, and those of the workflows it runs. A step that names the workflow by a value of the case brings in each workflow a table of rules of the workflow may answer with; when none can be told, the obligations of the workflows it may run are not counted, and that is said. What is drawn only after a step that runs a workflow that always concludes (a conclude or escalate step on every way to its ends) is not counted, its end included: the case ends with that workflow, so no case comes to it.",

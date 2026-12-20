@@ -118,12 +118,28 @@ and for a scenario you want to look into, the ways its case took and what it met
 of scenarios, or a large payload of a draft, is given as the path of a JSON file on your computer (`scenariosFile` of
 `check_scenarios`, `write_scenarios` and `propose_scenarios`; `payloadFile` of `propose_change` and `update_change`). It reads what a workflow is obliged to have checked, as the installation works it out
 (`get_obligations`), aims the scenarios at what is not checked yet (`expect.covers`), and says how much is left: a
-workflow or solution it proposes is not presented as ready, and a draft is not applied, while a situation that holds a
+workflow or solution it proposes is said with what is left, and a draft is not applied, while a situation that holds a
 change back is not checked, unless you still want it live after seeing them. Marking a situation as one only a live
 run can show is a person's decision in the Control Center, never the plugin's. The installation also reads a
 workflow's drawing without running it and asks questions about how it is drawn (a refusal that goes on as if the
-system had answered, a value never used, a missing answer quietly replaced): the agent shows them and offers the
-change that answers each; they hold a change back the same way, and only a person may say one is as intended.
+system had answered, a value never used, a missing value quietly replaced by a fixed one, an action that may have been
+done taken for one that was not): the agent shows them and offers the change that answers each; they hold a change back
+the same way, and only a person may say one is as intended. After each scenario that passes the installation runs its
+case again without each value something depends on, and the agent shows what came of it value by value: the result
+changes and nothing says why, or the case says what is missing.
+
+**What it builds hides nothing it can see.** Before anything is proposed, also with no installation reached,
+`check_workflow_plan` and `check_solution` say where a missing value would be replaced by a fixed one, however that is
+written, with the step, the value, what is taken instead and the honest ways: a way of its own, a person, or saying it in
+the result. It is a problem until it is changed, or until you say it is meant and why; the agent asks for your reason and
+never writes one for you. They also say where a system that does not answer would stop the case or be taken for one that
+did nothing, and what cannot be seen from your computer: a fixed number inside a calculation's own formula or Excel model,
+which the installation looks into, and a 0 an agent answers by itself.
+
+**It never calls a solution ready because nothing refuses it.** Every check and every draft says what is still left, each
+with what to do: questions open, situations not checked, scenarios not run, connections not tried, and what only a live
+run shows.
+
 It says what a run should cost before starting it, and starts one that costs money, or whose cost nobody can tell,
 only once you agree; a run goes on in the background, and the agent follows it or stops it (`stop_scenario_run`).
 Scenarios the agent writes are suggestions: only those a person approved hold a change back, and the agent never

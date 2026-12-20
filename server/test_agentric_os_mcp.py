@@ -583,7 +583,7 @@ class Scenarios(unittest.TestCase):
         with mock.patch.object(server, "call", side_effect=call) as called, \
                 mock.patch.object(server, "schema_said", side_effect=lambda x: x):
             said = server.propose_scenarios({"workflow": "orderThanks", "scenarios": {"scenarios": []}, "note": "x"})
-        self.assertFalse(said["ready"])
+        self.assertFalse(said["canBeProposed"])
         self.assertFalse([c for c in called.call_args_list if c.args[0] == "POST"])
 
     def test_applying_despite_passes_the_reason_and_a_token_is_told_a_person_must(self):
@@ -851,7 +851,7 @@ class Obligations(unittest.TestCase):
         with mock.patch.object(server, "call", side_effect=call):
             said = server.check_workflow({"processKey": "orderThanks", "bpmnXml": "<definitions/>"})
         self.assertIn("Ann Lee says it is as intended in the Control Center", said["said"])
-        self.assertFalse(said["ready"])
+        self.assertFalse(said["canBePublished"])
         self.assertIn("Publishing it is refused: 1 thing cannot work as drawn", said["said"])
         self.assertIn("1 question about how it is drawn is open: while open, it holds a change of it back", said["said"])
         self.assertIn("1 a person said is as intended. 1 is only shown", said["said"])
@@ -863,7 +863,7 @@ class Obligations(unittest.TestCase):
         self.assertEqual([w["step"] for w in said["warnings"]], ["ask"])
         with mock.patch.object(server, "call", return_value=[]):
             said = server.check_workflow({"processKey": "orderThanks", "bpmnXml": "<definitions/>"})
-        self.assertEqual(said, {"ready": True, "said": "Nothing refuses publishing it."})
+        self.assertEqual(said, {"canBePublished": True, "said": "Nothing refuses publishing it."})
 
     def test_a_plan_is_read_by_the_installation_too(self):
         plan = {"key": "orderThanks", "name": "Thank", "start": "done", "byHandMinutes": 1,
@@ -879,11 +879,11 @@ class Obligations(unittest.TestCase):
             raise server.Refused("not there", 404, {})
         with mock.patch.object(server, "call", side_effect=call):
             said = server.check_workflow_plan({"plan": plan})
-        self.assertFalse(said["ready"])
+        self.assertFalse(said["canBeProposed"])
         self.assertEqual(said["installationSays"]["refusesPublishing"][0]["said"], "it cannot work")
         with mock.patch.object(server, "call", side_effect=server.Refused("not reached", 503, {})):
             said = server.check_workflow_plan({"plan": plan})
-        self.assertTrue(said["ready"])
+        self.assertTrue(said["canBeProposed"])
         self.assertNotIn("installationSays", said, "offline the plan alone is checked")
 
     def test_a_proposed_workflow_is_not_presented_as_ready(self):
@@ -966,7 +966,7 @@ class CalculationWritten(unittest.TestCase):
     def test_it_is_written_into_the_solution_folder(self):
         with tempfile.TemporaryDirectory() as folder:
             answer = server.write_calculation({"key": "worth", "calculation": self.CALCULATION, "folder": folder})
-            self.assertTrue(answer["ready"], answer)
+            self.assertTrue(answer["canBeProposed"], answer)
             self.assertEqual({"calculations": [{"key": "worth", "file": "calculations/worth.yaml", "name": "Worth"}]},
                              answer["forSolutionYaml"])
             with open(os.path.join(folder, "calculations", "worth.yaml"), encoding="utf-8") as f:
@@ -977,7 +977,7 @@ class CalculationWritten(unittest.TestCase):
         wrong["lines"][0]["given"] = False
         with tempfile.TemporaryDirectory() as folder:
             answer = server.write_calculation({"key": "worth", "calculation": wrong, "folder": folder})
-            self.assertFalse(answer["ready"])
+            self.assertFalse(answer["canBeProposed"])
             self.assertEqual([], os.listdir(folder))
 
 
@@ -1010,7 +1010,7 @@ class SolutionProposed(unittest.TestCase):
                     return {"workflows": [dict(OBLIGATIONS, workflow="new", workflowName="New")]}
                 return []
 
-            check = mock.patch.object(server.build_solution, "check", return_value=mock.Mock(problems=[]))
+            check = mock.patch.object(server.build_solution, "check", return_value=mock.Mock(problems=[], left=[]))
             with check, mock.patch.object(server, "call", side_effect=call), mock.patch.object(server, "schema_said", side_effect=lambda x: x):
                 said = server.propose_solution({"folder": folder, "solution": solution, "note": "why"})
             self.assertEqual(["the text hello", "the workflow here"], said["unchanged"])
@@ -1045,7 +1045,7 @@ class SolutionProposed(unittest.TestCase):
                     return {"id": "d%d" % len(posted)}
                 return []
 
-            check = mock.patch.object(server.build_solution, "check", return_value=mock.Mock(problems=[]))
+            check = mock.patch.object(server.build_solution, "check", return_value=mock.Mock(problems=[], left=[]))
             with check, mock.patch.object(server, "call", side_effect=call), mock.patch.object(server, "schema_said", side_effect=lambda x: x):
                 said = server.propose_solution({"folder": folder, "solution": solution, "note": "why"})
         self.assertEqual([(b["kind"], b["target"]) for b in posted],
@@ -1075,7 +1075,7 @@ class SolutionProposed(unittest.TestCase):
                     return {"id": "d%d" % len(posted)}
                 return []
 
-            check = mock.patch.object(server.build_solution, "check", return_value=mock.Mock(problems=[]))
+            check = mock.patch.object(server.build_solution, "check", return_value=mock.Mock(problems=[], left=[]))
             with check, mock.patch.object(server, "call", side_effect=call), mock.patch.object(server, "schema_said", side_effect=lambda x: x):
                 said = server.propose_solution({"folder": folder, "solution": solution, "note": "why"})
         self.assertEqual([b["kind"] for b in posted], ["workflow", "workflow"])
@@ -1096,7 +1096,7 @@ class SolutionProposed(unittest.TestCase):
                     raise server.Refused("Refused because things changed meanwhile", 409, {"message": "other"})
                 return []
 
-            check = mock.patch.object(server.build_solution, "check", return_value=mock.Mock(problems=[]))
+            check = mock.patch.object(server.build_solution, "check", return_value=mock.Mock(problems=[], left=[]))
             with check, mock.patch.object(server, "call", side_effect=call), mock.patch.object(server, "schema_said", side_effect=lambda x: x):
                 with self.assertRaises(server.Refused):
                     server.propose_solution({"folder": folder, "solution": solution, "note": "why"})
@@ -1144,7 +1144,7 @@ class WorkflowProposed(unittest.TestCase):
             return {}
 
         plan = {"key": key, "name": "W"}
-        ok = mock.Mock(problems=[], answer=lambda **kw: kw)
+        ok = mock.Mock(problems=[], left=[], answer=lambda **kw: kw)
         with mock.patch.object(server.build_workflow, "check", return_value=ok), \
                 mock.patch.object(server.build_workflow, "bpmn", return_value="<definitions/>"), \
                 mock.patch.object(server, "known_here", return_value={}), \

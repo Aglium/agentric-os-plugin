@@ -13,6 +13,7 @@ import re
 
 import schema_check
 import yaml_out
+from build_workflow import Report
 
 PLACE = re.compile(r"\{\{(\?)?([^}:]+)(:[^}]*)?\}\}")
 SCRIPTS = {"groovy", "js", "java", "joor", "python", "mvel", "ognl", "spel", "csimple", "datasonnet"}
@@ -20,23 +21,6 @@ ENDPOINT_STEPS = {"to", "toD", "enrich", "pollEnrich", "wireTap", "poll"}
 NESTED = ("steps", "when", "otherwise", "doCatch", "doFinally")
 # what the not-sign may begin in a condition of Camel's simple language (4.14), each after a space: !=, !=~, !contains...
 NOT_OPERATOR = re.compile(r"(?<=\s)!(=~|=|contains|~~|regex|in|is|range)(?=\s)")
-
-
-class Report:
-    def __init__(self):
-        self.problems = []
-        self.warnings = []
-
-    def problem(self, where, what):
-        self.problems.append({"where": where, "what": what})
-
-    def warn(self, where, what):
-        self.warnings.append({"where": where, "what": what})
-
-    def answer(self, **more):
-        result = {"ready": not self.problems, "problems": self.problems, "worthKnowing": self.warnings}
-        result.update(more)
-        return result
 
 
 def check(schema, description, routes, stand_in=None):
@@ -140,15 +124,84 @@ def _check_stand_in(schema, description, stand_in, report):
             continue
         if answer.get("twice") is not None and declared[name].get("kind") == "read":
             report.warn(at + ".twice", "“%s” only reads, so a repeat is never judged: twice says nothing for it" % name)
+        offered = set(declared[name]["arguments"]) if isinstance(declared[name].get("arguments"), dict) else set()
+        for where, text in _texts(answer.get("request"), at + ".request"):
+            for arg in re.findall(r"\$\{arg\.([^}.]+)", text) if offered else []:
+                if arg not in offered:
+                    report.problem(where, "says “${arg.%s}”, which is not an argument of “%s”: %s" % (arg, name, ", ".join(sorted(map(str, offered)))))
         listed = {r.get("reason") for r in named.get(name) or []}
         for given in answer.get("refuses") or []:
             if isinstance(given, dict) and given.get("reason") not in listed:
                 report.problem(at + ".refuses", "answers the refusal “%s”, which the description does not name for “%s” "
                                                 "(it names: %s)" % (given.get("reason"), name,
                                                                      ", ".join(sorted(r for r in listed if r)) or "none"))
+    _check_events_given(description, stand_in, settings, report)
     if stand_in.get("checkedBy") and stand_in.get("operations"):
         report.warn("standIn.checkedBy", "says a test checks the connection instead of the situations, so the answers it "
                                          "gives the operations are not used")
+
+
+def _sources(description):
+    return {s["name"]: s for s in _named(description.get("eventSources") or [])}
+
+
+def _check_events_given(description, stand_in, settings, report):
+    """How the stand-in gives the events of each source: a source the description has, received the way it is."""
+    sources = _sources(description)
+    given = stand_in.get("events")
+    for name, source in (given.items() if isinstance(given, dict) else []):
+        at = "standIn.events[%s]" % name
+        if name not in sources:
+            report.problem(at, "is not a source of events of the description: %s" % (", ".join(sorted(sources)) or "it has none"))
+            continue
+        if not isinstance(source, dict) or source.get("checkedBy"):
+            continue
+        if source.get("called") is not None and not serves_pages(description):
+            report.problem(at, "is given by the system calling the connection (called), but the description does not say serves: http, "
+                               "so nothing can call it")
+        if source.get("called") is not None and sources[name].get("operation"):
+            report.problem(at, "is given by the system calling the connection (called), but the description says it is asked for with "
+                               "“%s”: say asked" % sources[name]["operation"])
+        signature = source["called"].get("signature") if isinstance(source.get("called"), dict) else None
+        if isinstance(signature, dict) and signature.get("secret") not in settings:
+            report.problem(at + ".called.signature", "is made with the setting “%s”, which the description does not list" % signature.get("secret"))
+        left_out = sources[name].get("leavesOut") or {}
+        for i, example in enumerate(source.get("unsupported") or []):
+            key = example.get("leftOut") if isinstance(example, dict) else None
+            if key and key not in left_out:
+                report.problem("%s.unsupported[%d]" % (at, i), "is left out as “%s”, which the description does not name under leavesOut of "
+                                                               "this source: say it there, in words for the people who choose the events" % key)
+
+
+def _events_in_set(source, given, situations):
+    """Which situations of receiving will run for a source of events, and which stay unchecked, with what to do."""
+    name, will, left = source["name"], [], []
+    if given.get("checkedBy"):
+        return ["Checked by the test %s" % given["checkedBy"]], []
+
+    def one(key, runs, to_do, what=None):
+        said = situations[key]["said"] + (": %s" % what if what else "")
+        if runs:
+            will.append(said)
+        else:
+            left.append({"said": said, "toDo": to_do})
+
+    def gives(example):
+        return [e for e in (example.get("gives") if isinstance(example.get("gives"), list) else [example.get("gives")]) if isinstance(e, dict)]
+
+    ordinary = [e for e in given.get("ordinary") or [] if isinstance(e, dict)]
+    events = [e for example in ordinary for e in gives(example)]
+    example = "give an ordinary example in the stand-in, under events of “%s”" % name
+    for event in source.get("events") or []:
+        one("eventArrives", any(e.get("type") == event for e in events), "%s, that gives “%s”" % (example, event), event)
+    one("eventNotSupported", given.get("unsupported"), "say in the stand-in, under unsupported of “%s”, what the system also sends and "
+        "the connection does not pass on, and name it under leavesOut of the source" % name)
+    one("eventTwice", ordinary, example)
+    one("eventsDiffer", len(ordinary) > 1, "give two ordinary examples about one subject and two about different ones, under events of “%s”" % name)
+    if not source.get("operation"):
+        one("eventNotTaken", ordinary, example)
+        one("receivingStops", ordinary, example)
+    return will, left
 
 
 def contract_set(schema, description, stand_in=None):
@@ -172,7 +225,13 @@ def contract_set(schema, description, stand_in=None):
         else:
             left.append({"said": situations["answers"]["said"], "toDo": "say in the stand-in what the system answers "
                                                                       "“%s” when all is well" % name})
-        if declared.get("kind") != "read":
+        if declared.get("arguments"):
+            if given.get("answer") is not None:
+                will.append(situations["sent"]["said"])
+            else:
+                left.append({"said": situations["sent"]["said"], "toDo": "say in the stand-in what the system answers “%s”, and in "
+                                                                       "its request where each argument goes (${arg.<name>})" % name})
+        if declared.get("kind") != "read" and declared.get("repeatable") is not False:
             if given.get("answer") is not None:
                 will.append(situations["repeated"]["said"])
             else:
@@ -193,6 +252,12 @@ def contract_set(schema, description, stand_in=None):
         if left:
             entry["unchecked"] = left
         by_operation.append(entry)
+    events = stand_in.get("events") if isinstance(stand_in.get("events"), dict) else {}
+    for name, source in _sources(description).items():
+        will, left = _events_in_set(source, events.get(name) if isinstance(events.get(name), dict) else {}, situations)
+        runs += len(will)
+        unchecked += len(left)
+        by_operation.append(dict({"events": source.get("label") or name, "willRun": will}, **({"unchecked": left} if left else {})))
     said = ("Not run yet: %d situation%s will be run against a stand-in of the system when the installation takes the "
             "connection, and %d will stay unchecked until the stand-in says what they need." % (
                 runs, "" if runs == 1 else "s", unchecked) if unchecked else
@@ -225,12 +290,17 @@ def _hold_together(schema, description, report):
         redo = o.get("redo")
         if command and redo is None:
             report.warn(at, "does not say what doing it again means (redo: sets | creates | sends): it will not be done again when a case is redone from a step")
+        if "undo" in o:
+            report.problem(at, "says what cancels it (undo) beside redo, where it is not read, so it would be taken as one that cannot "
+                               "be cancelled. Put it inside: redo: {kind: creates, undo: {operation: ..., arguments: {...}}}")
         if not command and redo is not None:
             report.warn(at, "only looks something up, so redo says nothing for it")
         if isinstance(redo, dict):
             undo = (redo.get("undo") or {}).get("operation")
             if undo and undo not in names:
                 report.problem(at, "is to be cancelled with “%s”, which is not among its actions" % undo)
+        if not command and o.get("repeatable") is not None:
+            report.warn(at, "only looks something up, which is always harmless to send again, so repeatable says nothing for it")
         reasons = [r.get("reason") for r in o.get("refuses") or [] if isinstance(r, dict) and r.get("reason")]
         for reason in sorted(set(r for r in reasons if reasons.count(r) > 1)):
             report.problem(at + ".refuses", "names the refusal “%s” twice: a reason is said once within its action, "
