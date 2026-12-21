@@ -1039,16 +1039,21 @@ def change(answer):
     """One change, with what must not be missed (can it be applied?) ahead of the long before and after."""
     if not isinstance(answer, dict) or "status" not in answer:
         return answer
-    first = ("id", "kind", "target", "tenantId", "status", "problems", "warnings", "liveChanged", "note")
-    lead = {k: answer[k] for k in first if k in answer}
+    first = ("id", "kind", "target", "tenantId", "status", "nextStep", "problems", "warnings", "liveChanged", "note")
+    lead = {k: answer[k] for k in first if k in answer and not (k == "nextStep" and answer[k] is None)}
     if answer.get("status") == "DRAFT":
+        if not answer.get("nextStep"):
+            # an installation from before `nextStep` says nothing of it; the draft is still only a draft
+            lead["nextStep"] = (REVERT_NOT_YET if answer.get("reverts") else
+                                "Nothing has changed yet: this is a draft. It becomes live when it is applied by "
+                                "somebody who may apply changes")
         if answer.get("problems"):
             lead["canBeApplied"] = "no: fix the problems first (update_change)"
         elif answer.get("liveChanged"):
             lead["canBeApplied"] = "no: what is live changed since; propose it again from what is live now"
         else:
             lead["canBeApplied"] = "yes; nothing is live until it is applied"
-    lead.update({k: v for k, v in answer.items() if k not in lead})
+    lead.update({k: v for k, v in answer.items() if k not in lead and not (k == "nextStep" and v is None)})
     return lead
 
 
@@ -1460,10 +1465,29 @@ def discard_change(a):
     return change(call("POST", "/api/changes/%s/discard" % quote(a["id"]), {"note": a["note"]} if a.get("note") else {}))
 
 
-@tool("revert_change", "Propose putting back what was live before an applied change. Makes a draft; it still has to "
-      "be applied.", {"id": S, "note": S}, ["id"], read_only=False)
+REVERT_NOT_YET = ("A draft that puts the change back was written. Nothing has been put back yet: what is live stays "
+                  "as it is until this draft is applied. Apply it, or ask somebody who may apply changes to")
+
+
+@tool("revert_change", "Write a draft that would put back what was live before an applied change. It undoes nothing by "
+      "itself: nothing is put back until that draft is applied (apply_change, on the user's word), and the answer's "
+      "`nextStep` says so; never tell the user the change was undone. Refused when the same thing was changed again "
+      "since that change: the refusal says by whom and when and what to do instead (put back the later changes first, "
+      "newest first, or write a draft from what is live now).", {"id": S, "note": S}, ["id"], read_only=False)
 def revert_change(a):
-    return change(call("POST", "/api/changes/%s/revert" % quote(a["id"]), {"note": a["note"]} if a.get("note") else {}))
+    try:
+        written = call("POST", "/api/changes/%s/revert" % quote(a["id"]), {"note": a["note"]} if a.get("note") else {})
+    except Refused as refused:
+        if refused.status == 409:
+            # the installation's own words say by whom and when, and what to do instead; nothing was written
+            words = refused.answer.get("detail") or refused.answer.get("message")
+            words = words.strip()[:2000] if isinstance(words, str) and words.strip() else str(refused)
+            raise Refused(words, refused.status, refused.answer)
+        raise
+    said = change(written)
+    if isinstance(said, dict) and said.get("status") == "DRAFT":
+        said = dict({"putBack": "not yet: only a draft was written"}, **said)
+    return said
 
 
 # examples and exams: a change tried on cases with a known right answer before it is applied

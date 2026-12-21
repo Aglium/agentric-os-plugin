@@ -146,6 +146,11 @@ Beside the lines, `get_data` shows the five rules every case keeps, as the runs 
 one answer, the answer goes to whoever asked, “done” only after confirmation, nothing goes out without the approval it
 needs), each with why when it does not hold, and what they cannot see; a run of the scenarios says a broken one first.
 
+**Putting a change back is a draft too.** `revert_change` writes a draft that would put back what was there before an
+applied change; nothing is put back until that draft is applied, and the agent says so (`nextStep`), never that the
+change was undone. When the same thing was changed again since, the installation refuses and says by whom and when; the
+agent passes that on and offers to put back the later changes first, newest first, or to draft from what is live now.
+
 **An action asked for again says what came before.** When a case is started again or a value is corrected,
 `list_approvals` says first whether the same step's action went out already, done or not known whether done, so that
 approving may do it twice, and that you look in the other system first; then what was corrected and who had approved it.

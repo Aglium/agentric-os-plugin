@@ -256,7 +256,8 @@ that matter, before it goes live. So every new workflow and every change of one 
      meant, each action that went out is run once refused and once unanswered. `get_data` and each scenario's result
      say each rule as `holds`, `broken`, `not shown` or `does not apply`, with why and the scenario that showed it; a run
      says a broken one first. Change the workflow so that it holds; a change that breaks one the live workflow kept is
-     held. Say what they cannot see (`rulesCannotSee`): two different final answers from two steps, what a connection
+     held. A rule's words name whoever wrote a message by its conversation, or say “whoever wrote”, when the message
+     names no sender; pass them on as they are. Say what they cannot see (`rulesCannotSee`): two different final answers from two steps, what a connection
      never passed on or delivered twice (only its own check against a stand-in shows that), and anything that needs
      reading what was said.
    - **A system that does not answer** is one of two things in a scenario's `refused.status`: `UNAVAILABLE`, nothing was
@@ -529,4 +530,10 @@ Fix every problem a check gives; do not work around one. A problem names where i
 (description and routes files; keeping them starts nothing), `settings`, `prices`, `knowledge` (target: the place for a
 new entry, `place/entryId` for an existing one). `remove: true` drafts taking something away where the kind allows it.
 
-To undo an applied change, `revert_change` makes a draft that puts back what was there.
+To undo an applied change, `revert_change` writes a draft that would put back what was there. It undoes nothing by
+itself: what is live stays as it is until that draft is applied (`apply_change`, on the user's word). Tell the user it
+is a draft still to be applied, as its `nextStep` says (every draft says it), never that the change was undone. When the
+same thing was changed again since, it is refused: pass on its words (by whom and when), and offer to put back the later
+changes first, newest first, or to write a draft from what is live now that takes out only what that change did. A
+draft that puts a change back and was overtaken before it was applied is refused when applied: discard it and put the
+change back again from the history.
