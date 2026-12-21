@@ -52,7 +52,7 @@
     },
     "events": {
       "type": "object",
-      "description": "By the source's name in connector.yaml (eventSources): how the system gives its events, so that receiving them is checked too. A source not named here is shown as not checked, event by event.",
+      "description": "By the source's name in connector.yaml (eventSources): how the system gives its events, so that receiving them is checked too. A connection that tells of events is not taken without it: a source not named here fails.",
       "additionalProperties": {"$ref": "#/$defs/source"}
     },
     "checkedBy": {
@@ -125,7 +125,7 @@
           "additionalProperties": false,
           "required": ["checkedBy"],
           "properties": {
-            "checkedBy": {"type": "string", "description": "The test that checks how these events are received, for a system not reached over the web or one that gives them in a way that cannot be said here"}
+            "checkedBy": {"type": "string", "description": "The test that checks how these events are received, for a system not reached over the web or one that gives them in a way that cannot be said here. It has to put many events through at once and go on after a restart, and to name the situations it plays, eventsAllArrive and goesOnAfterRestart, such as in the names of its methods"}
           }
         },
         {
@@ -180,6 +180,10 @@
               "description": "Events as they usually come, each with what has to arrive of it. The first is also given twice, and while the platform takes nothing. Give at least three: one, another about the same subject, and another about another subject like the first in all else, such as the same number within its own chat: only then it is seen that two events are never taken for one.",
               "items": {"$ref": "#/$defs/given"}
             },
+            "batch": {
+              "$ref": "#/$defs/batch",
+              "description": "The system with many events waiting, and how it hands them out. Needed for every source of events: with it the check makes 6 events wait at once, and 3 more after the program was started again, and looks that each arrives once and in order. A source without it fails."
+            },
             "unsupported": {
               "type": "array",
               "minItems": 1,
@@ -189,6 +193,63 @@
           }
         }
       ]
+    },
+    "batch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event", "gives"],
+      "description": "Many events at once, said by one: event, gives, taken and also are written with ${n}, the event's number, and the check fills in 0 to 9 (0 is there before the connection first asks). ${n} alone, or with a number added as in ${700000+n}, is a number where it is the whole value and digits inside a text: id: \"${700000+n}\", at: \"2026-01-15T10:0${n}:00Z\". Say from, limit, taken and newestFirst as the system really does it: a system described kinder than it is hides events that get lost.",
+      "properties": {
+        "event": {"description": "One event as the system says it, a part of its answer or of its call"},
+        "answer": {"$ref": "#/$defs/answer", "description": "When the system is asked: its answer, the body as JSON with \"${events}\" where the list of events stands; or \"${event}\" when it gives one at a time, the oldest (then asked.nothing is what it answers when none is left). \"${last}\" is the place of the last event in this answer (from), or the place it was asked from when there is none, and \"${more}\" whether more are waiting, for a system that says so."},
+        "request": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "When the system calls the connection: what it sends, the body as JSON with \"${events}\" when one call carries many, or \"${event}\" when each has a call of its own. What called says is added.",
+          "properties": {
+            "method": {"type": "string", "enum": ["GET", "POST", "PUT"]},
+            "path": {"type": "string", "pattern": "^/"},
+            "query": {"type": "object", "additionalProperties": {"type": "string"}},
+            "headers": {"type": "object", "additionalProperties": {"type": "string"}},
+            "body": {"description": "JSON as the system sends it"}
+          }
+        },
+        "from": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Where a question says from which event on it asks: a value of the query, or a field of the JSON body (a.b for one inside another). A question without it asks from the beginning. Unsaid, the system gives every event it has each time.",
+          "properties": {
+            "query": {"type": "string", "pattern": "^\\S+$", "description": "Such as offset or since"},
+            "field": {"type": "string", "pattern": "^\\S+$"},
+            "first": {"type": "string", "description": "An event's place, with ${n}, when the system gives the event at the place asked from and the later ones (Telegram's offset)"},
+            "after": {"type": "string", "description": "An event's place, with ${n}, when it gives only the events after the place asked from"},
+            "forgets": {"type": "boolean", "description": "true: once asked from a place, the system never gives the events before it again"},
+            "exact": {"type": "boolean", "description": "false: several events may share a place (a time), so a connection rightly asks for the last ones again, and one that comes again with the same eventId is no fault. Unsaid, true"}
+          },
+          "oneOf": [{"required": ["first"]}, {"required": ["after"]}],
+          "anyOf": [{"required": ["query"]}, {"required": ["field"]}],
+          "not": {"required": ["first", "after"]}
+        },
+        "limit": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Where a question says how many events it takes, and the most the system gives in one answer. Unsaid, it gives all.",
+          "properties": {
+            "query": {"type": "string", "pattern": "^\\S+$"},
+            "field": {"type": "string", "pattern": "^\\S+$"},
+            "most": {"type": "integer", "minimum": 1}
+          }
+        },
+        "newestFirst": {"type": "boolean", "description": "true: the newest event stands first in an answer, and a limit leaves out the oldest"},
+        "taken": {"$ref": "#/$defs/request", "description": "The request by which the system is told that this event was received (a delete, an acknowledgement), with ${n}: it gives that event no more"},
+        "also": {"$ref": "#/$defs/also"},
+        "gives": {
+          "description": "The event that has to arrive, or a list of them, by what of it matters, with ${n} where events differ",
+          "oneOf": [{"$ref": "#/$defs/event"}, {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/event"}}]
+        }
+      },
+      "oneOf": [{"required": ["answer"]}, {"required": ["request"]}],
+      "not": {"required": ["answer", "request"]}
     },
     "given": {
       "type": "object",

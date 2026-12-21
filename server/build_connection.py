@@ -11,6 +11,7 @@ is wrong is said with where it is; YAML is written only from what passed.
 """
 import re
 
+import build_batch
 import schema_check
 import yaml_out
 from build_workflow import Report
@@ -29,6 +30,8 @@ def check(schema, description, routes, stand_in=None):
     report = Report()
     if stand_in is not None and isinstance(description, dict):
         _check_stand_in(schema, description, stand_in, report)
+    if isinstance(description, dict):
+        build_batch.lacking(schema, description, stand_in, _sources(description), routes, report)
     if not isinstance(description, dict):
         report.problem("description", "has to be the description as an object, shaped like connector.yaml")
         return report
@@ -105,6 +108,10 @@ def _check_stand_in(schema, description, stand_in, report):
     if not isinstance(stand_in, dict):
         return
     declared = operations(description)
+    for source in _sources(description).values():
+        # the operation a source is asked with is called like any other, listed among the operations or not
+        if source.get("operation"):
+            declared.setdefault(source["operation"], {"name": source["operation"], "kind": "read"})
     settings = set(description.get("configuration") or []) | set(description.get("optionalConfiguration") or [])
     address = stand_in.get("address")
     for key in [address] if isinstance(address, str) else address if isinstance(address, list) else []:
@@ -174,10 +181,11 @@ def _check_events_given(description, stand_in, settings, report):
 
 
 def _events_in_set(source, given, situations):
-    """Which situations of receiving will run for a source of events, and which stay unchecked, with what to do."""
-    name, will, left = source["name"], [], []
+    """Which situations of receiving will run for a source of events, which stay unchecked, with what to do, and which
+    fail as the stand-in is: many events at once and a restart, without its batch."""
+    name, will, left, fails = source["name"], [], [], []
     if given.get("checkedBy"):
-        return ["Checked by the test %s" % given["checkedBy"]], []
+        return ["Checked by the test %s" % given["checkedBy"]], [], []
 
     def one(key, runs, to_do, what=None):
         said = situations[key]["said"] + (": %s" % what if what else "")
@@ -201,7 +209,10 @@ def _events_in_set(source, given, situations):
     if not source.get("operation"):
         one("eventNotTaken", ordinary, example)
         one("receivingStops", ordinary, example)
-    return will, left
+    for key in build_batch.SITUATIONS:
+        if key in situations:
+            (will if given.get("batch") else fails).append(situations[key]["said"])
+    return will, left, fails
 
 
 def contract_set(schema, description, stand_in=None):
@@ -211,10 +222,16 @@ def contract_set(schema, description, stand_in=None):
     situations = {s["key"]: s for s in contract["situations"]}
     stand_in = stand_in if isinstance(stand_in, dict) else {}
     if stand_in.get("checkedBy"):
-        return {"said": "Checked by the test %s instead of the situations against a stand-in." % stand_in["checkedBy"]}
+        said = "Checked by the test %s instead of the situations against a stand-in." % stand_in["checkedBy"]
+        given = stand_in.get("events") if isinstance(stand_in.get("events"), dict) else {}
+        apart = [s.get("label") or n for n, s in _sources(description).items() if not given.get(n)]
+        if apart and build_batch.needed(schema):
+            said += (" That speaks for its actions only: it does not pass until events of the stand-in say how “%s” gives its "
+                     "events, or name the test that checks it." % "”, “".join(apart))
+        return {"said": said}
     answers = stand_in.get("operations") or {}
     named = refusals(description)
-    by_operation, runs, unchecked = [], 0, 0
+    by_operation, runs, unchecked, failing = [], 0, 0, 0
     for name, declared in operations(description).items():
         given = answers.get(name) if isinstance(answers.get(name), dict) else {}
         will, left = [], []
@@ -254,15 +271,20 @@ def contract_set(schema, description, stand_in=None):
         by_operation.append(entry)
     events = stand_in.get("events") if isinstance(stand_in.get("events"), dict) else {}
     for name, source in _sources(description).items():
-        will, left = _events_in_set(source, events.get(name) if isinstance(events.get(name), dict) else {}, situations)
+        will, left, fails = _events_in_set(source, events.get(name) if isinstance(events.get(name), dict) else {}, situations)
         runs += len(will)
         unchecked += len(left)
-        by_operation.append(dict({"events": source.get("label") or name, "willRun": will}, **({"unchecked": left} if left else {})))
+        failing += len(fails)
+        by_operation.append(dict({"events": source.get("label") or name, "willRun": will}, **dict(
+            {"unchecked": left} if left else {}, **({"willFail": fails} if fails else {}))))
     said = ("Not run yet: %d situation%s will be run against a stand-in of the system when the installation takes the "
             "connection, and %d will stay unchecked until the stand-in says what they need." % (
                 runs, "" if runs == 1 else "s", unchecked) if unchecked else
             "Not run yet: all %d situations will be run against a stand-in of the system when the installation takes "
             "the connection." % runs)
+    if failing:
+        said += (" %d will fail: how the system hands out many events at once is not said (batch), and a connection that "
+                 "tells of events does not pass without it." % failing)
     if not stand_in:
         said += " There is no stand-in (stand-in.yaml) yet: write one from the system's documentation."
     return {"said": said, "operations": by_operation}

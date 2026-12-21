@@ -1692,7 +1692,15 @@ def scenario_result(result):
         lead["withoutAValue"] = without_said(lead.pop("without"))
     if isinstance(result.get("rules"), list):
         lead["rules"] = rules_said(result["rules"])
+    if result.get("dataNotChecked"):
+        lead["dataNotChecked"] = not_checked_said(result["dataNotChecked"])
     return lead
+
+
+def not_checked_said(values):
+    """The values of the lines about the data a run could not follow, each with its line and why, in words."""
+    return [{"line": v.get("line"), "value": v.get("value"), "ofStep": v.get("step"), "said": v.get("said")}
+            for v in values if isinstance(v, dict)]
 
 
 # what came of a case run again without one value, in words, what matters most first
@@ -1792,6 +1800,13 @@ def scenario_run(answer):
     if answer.get("changeId"):
         lead["onDraft"] = answer["changeId"]
     results = [scenario_result(r) for r in answer.get("results") or []]
+    # every result of a run lists the same values it could not follow: said once, ahead of the results
+    unseen = next((r["dataNotChecked"] for r in results if isinstance(r, dict) and r.get("dataNotChecked")), None)
+    if unseen:
+        lead["dataNotChecked"] = {"said": "Lines about the data that cannot be checked, whatever the scenarios came to: the workflow "
+                                          "is not ready until they are corrected (get_data says which names it uses).",
+                                  "values": unseen}
+        results = [{k: v for k, v in r.items() if k != "dataNotChecked"} if isinstance(r, dict) else r for r in results]
     lead["results"] = [r for r in results if isinstance(r, dict) and not r.get("passed")] + \
                       [r for r in results if not (isinstance(r, dict) and not r.get("passed"))]
     lead.update({k: v for k, v in answer.items() if k not in lead and k not in ("said", "results")})
@@ -2181,6 +2196,34 @@ def rules_said(rules):
     return said
 
 
+# a line the installation's check cannot follow: not an ordinary "not shown", which one more scenario may settle
+CANNOT_BE_CHECKED = "cannot be checked here"
+
+
+def not_checkable(said):
+    """Whether the installation says it cannot follow this line, or this value of one; an older one says nothing of it."""
+    return isinstance(said, dict) and said.get("checkable") is False
+
+
+def value_said(s):
+    """How a line stands for one value: what came of the case without it, what stood in its place, which steps it goes to,
+    and, where it cannot be followed, the names the workflow does use of that step."""
+    one = {k: s[k] for k in ("name", "stepName", "verdict", "said", "scenario") if s.get(k)}
+    if s.get("verdict") == "broken" and "scenario" in s and not s["scenario"]:
+        one["shownBy"] = "how the workflow is drawn, not a run"
+    if s.get("inPlace"):
+        one["inItsPlace"] = s["inPlace"]
+    if not_checkable(s):
+        one["verdict"] = CANNOT_BE_CHECKED
+        if "usedValues" in s:
+            one["theWorkflowUses"] = s["usedValues"] or "nothing of that step, or there is no such step"
+    elif s.get("givenTo"):
+        one["goesTo"] = s["givenTo"]
+    elif isinstance(s.get("givenTo"), list):
+        one["goesTo"] = "no step: it is only looked at to choose a way, or not seen to be used"
+    return one
+
+
 def data_said(w):
     """What the owner says about one workflow's data and how it stands, from what the installation gives (WorkflowData):
     its one answer, the five rules, then the lines broken first, then the values nobody answered for, by step."""
@@ -2192,22 +2235,28 @@ def data_said(w):
     if not w.get("at"):
         lead["run"] = "its scenarios were not run on it: run them (run_scenarios) to see how each line and rule stands"
     lead["rules"] = rules_said(w.get("rules")) or "Run the scenarios to see these: none was run on it since the rules came."
-    order = {"broken": 0, "not shown": 1, "undecided": 2, "holds": 3}
+    if w.get("cannotBeChecked"):
+        lead["notReadyBecause"] = ("%d of its lines cannot be checked, and no scenario would show them: correct them, naming the "
+                                   "values the workflow uses" % w["cannotBeChecked"])
+    order = {"broken": 0, "not shown": 2, "undecided": 3, "holds": 4}
     lines = []
-    for line in sorted((x for x in w.get("lines") or [] if isinstance(x, dict)), key=lambda x: order.get(x.get("verdict"), 4)):
+    for line in sorted((x for x in w.get("lines") or [] if isinstance(x, dict)),
+                       key=lambda x: 1 if not_checkable(x) and x.get("verdict") != "broken" else order.get(x.get("verdict"), 5)):
         one = {"name": line.get("name"), "answer": line.get("answerSaid") or build_data.answer_said(line),
-               "verdict": line.get("verdict")}
+               "verdict": CANNOT_BE_CHECKED if not_checkable(line) and line.get("verdict") != "broken" else line.get("verdict")}
         for k in ("why", "toSettle"):
             if line.get(k):
                 one[k] = line[k]
         confirmed = line.get("confirmed")
         one["confirmed"] = ("by %s" % (confirmed.get("name") or confirmed.get("by"))) if isinstance(confirmed, dict) else \
             "no: a person confirms it in the Control Center"
-        if line.get("verdict") not in ("holds", None):
-            shown = [s for s in line.get("shown") or [] if isinstance(s, dict) and s.get("verdict") != "holds"]
-            if shown:
-                one["values"] = [{k: s[k] for k in ("name", "stepName", "verdict", "said", "scenario") if s.get(k)}
-                                 for s in shown]
+        if not_checkable(line):
+            one["toDo"] = ("correct the line (check_data, propose_data): name the value as the workflow uses it "
+                           "(theWorkflowUses), or take it out; one more scenario does not help")
+        shown = [s for s in line.get("shown") or [] if isinstance(s, dict)
+                 and (s.get("verdict") != "holds" or s.get("inPlace") or s.get("givenTo"))]
+        if shown:
+            one["values"] = [value_said(s) for s in shown]
         lines.append(one)
     lead["lines"] = lines
     undecided = {}
@@ -2216,7 +2265,7 @@ def data_said(w):
             undecided.setdefault(v.get("stepName") or v.get("step"), []).append(v.get("name") or v.get("value"))
     if undecided:
         lead["undecidedValues"] = [{"step": s, "values": vs} for s, vs in undecided.items()]
-    lead["counts"] = {k: w[k] for k in ("total", "confirmedLines", "holds", "broken", "notShown", "undecided") if k in w}
+    lead["counts"] = {k: w[k] for k in ("total", "confirmedLines", "holds", "broken", "notShown", "cannotBeChecked", "undecided") if k in w}
     return lead
 
 
@@ -2246,6 +2295,9 @@ def data_brief(a):
         broken = [x.get("name") for x in w.get("lines") or [] if isinstance(x, dict) and x.get("verdict") == "broken"]
         if broken:
             one["linesBroken"] = broken
+        unseen = [{"line": x.get("name"), "why": x.get("why")} for x in w.get("lines") or [] if not_checkable(x)]
+        if unseen:
+            one["linesThatCannotBeChecked"] = unseen
         rules = rules_said(w.get("rules"))
         if rules and rules.get("broken"):
             one["rulesBroken"] = rules["broken"]
@@ -2257,11 +2309,12 @@ def data_brief(a):
       "What the owner says about a workflow's data, and whether it holds: each line (a name in the owner's words, the "
       "values it is about, and its answer: required, may be replaced and by what, does not matter, or undecided), "
       "whether a person confirmed it as it is worded, its verdict from the last run of the scenarios (holds, broken, not "
-      "shown, undecided) with why and what is left to settle; the values the workflow depends on that no line is about; "
+      "shown, undecided, or cannot be checked here, with the names the workflow does use) with why, what is left to settle, "
+      "what stood in a value's place and which steps it goes to; the values the workflow depends on that no line is about; "
       "and the five rules every case keeps (no request is lost, at most one answer, the answer goes to whoever asked, "
       "“done” only after confirmation, nothing goes out without the approval it needs), each holds, broken, not shown "
       "or does not apply, with why and the scenario that showed it. With `changeId`: the same as it would hold on the "
-      "draft. Nothing is run. Lines are proposed with propose_data; only a person confirms them, on the screen.",
+      "draft. Nothing is run. A workflow with a line that cannot be checked is never ready. Lines are proposed with propose_data; only a person confirms them, on the screen.",
       {"workflow": dict(S, description="workflow key, as it is live"), "changeId": S})
 def get_data(a):
     if a.get("changeId"):
@@ -2283,7 +2336,8 @@ DATA = {"type": "object", "description": "what the owner says about the workflow
         "{data: [{name: in the owner's words, answer: required | mayBeReplaced | doesNotMatter (left out: undecided), "
         "by: with mayBeReplaced only, {words: the owner's words, and one of value: a fixed value, from: "
         "<workflow>/<step>/<value>, leftOut: true}, values: [{step: <workflow>/<step> that gives them, values: [names "
-        "in what the step gives, or * for its whole answer], called: what the workflow calls them when it tells a "
+        "in what the step gives, exactly as the workflow uses them, or * for its whole answer; of what a case began with, "
+        "step <workflow>/start and the event's own names], called: what the workflow calls them when it tells a "
         "person}]}]}; a value is in one line only"}
 DATA_FILE = dict(S, description="instead of `data`: the path on this computer of a JSON file holding {data: [...]}")
 
@@ -2421,6 +2475,9 @@ def still_open_said(covered, data=None):
             said.append("broken: %s" % "; ".join("“%s” (%s)" % (r.get("rule"), r.get("why")) for r in d["rulesBroken"]))
         if d.get("ready") is False:
             said.append("its data: %s" % (d.get("said") or "not ready"))
+        if d.get("linesThatCannotBeChecked"):
+            said.append("lines that cannot be checked, which no scenario settles: %s" % "; ".join(
+                "“%s”%s" % (x["line"], " (%s)" % x["why"] if x.get("why") else "") for x in d["linesThatCannotBeChecked"]))
         if said:
             parts.append("“%s”: %s" % (d.get("workflow"), ", ".join(said)))
     for c in covered if isinstance(covered, list) else [covered]:
@@ -2757,6 +2814,7 @@ def read_api(a):
 # written only from what passed; the installation checks once more when a draft is proposed.
 
 import build_calculation  # noqa: E402
+import build_batch  # noqa: E402
 import build_connection  # noqa: E402
 import build_data  # noqa: E402
 import build_rules  # noqa: E402
@@ -2874,8 +2932,18 @@ CONNECTION_ARGS = {
     "standIn": {"type": "object", "description": "how its system answers, shaped like stand-in.yaml (stand-in.schema.json), "
                                                  "written from the system's documentation with made-up values: what it "
                                                  "answers each operation, the same change twice, a refused sign-in and "
-                                                 "each refusal the description names"},
+                                                 "each refusal the description names, and how it gives its events: three "
+                                                 "ordinary ones and batch, how it hands out many at once. For a system that "
+                                                 "calls the connection batch is written from the examples; for one that is "
+                                                 "asked, say in batch from which place it gives them (from: {query, first or "
+                                                 "after}) and how many (limit), and the rest is written"},
 }
+
+
+def with_batches(a):
+    """What was given with each source's batch written where it can be, and what was written, to say in the answer."""
+    stand_in, written = build_batch.with_batches(SCHEMA, a.get("standIn"))
+    return (dict(a, standIn=stand_in), {"batchWritten": written}) if written else (a, {})
 
 
 @tool("check_connection",
@@ -2887,7 +2955,10 @@ CONNECTION_ARGS = {
       "make it ready: it has not been tried yet. `contractSet` says, "
       "without running anything, which situations the connections' program will run on it against a stand-in of the "
       "system (refusing, finding nothing, not answering, an answer that cannot be read, a refused sign-in, a command "
-      "repeated, each named refusal) and which stay unchecked until the stand-in says what they need. `standInCheck` "
+      "repeated, each named refusal, many events at once, going on after a restart) and which stay unchecked until the "
+      "stand-in says what they need. A connection that tells of events fails without `batch` in its stand-in: it is "
+      "written where the examples say enough (`batchWritten`, to hold against the system's documentation), and `left` "
+      "says what is missing where they do not. `standInCheck` "
       "passes on how the installation's own check came out when it has the connection (its files as they are now, or "
       "a draft's with `changeId`): what failed first, operation by operation in words, with what came back and what to "
       "do, then what could not be tried, and `forTheRoutes`, what to change in the routes in the names they are written "
@@ -2895,8 +2966,8 @@ CONNECTION_ARGS = {
       dict(CONNECTION_ARGS, changeId=dict(S, description="a draft of the connection, to read its check instead of that of "
                                                          "the files it has now")), ["description"])
 def check_connection(a):
+    a, more = with_batches(a)
     report = build_connection.check(SCHEMA, a["description"], a.get("routes"), a.get("standIn"))
-    more = {}
     name = a["description"].get("connector") if isinstance(a["description"], dict) else None
     if name or a.get("changeId"):
         more["standInCheck"] = installation_stand_in_check(name, a.get("changeId"))
@@ -2928,11 +2999,12 @@ def installation_stand_in_check(name, change_id=None):
       dict(CONNECTION_ARGS, folder=dict(S, description="the folder of the connection on this computer")),
       ["folder", "description"], read_only=False)
 def write_connection(a):
+    a, more = with_batches(a)
     report = build_connection.check(SCHEMA, a["description"], a.get("routes"), a.get("standIn"))
     if report.problems:
         return schema_said(report.answer(written=[], said="Nothing was written: fix the problems first."))
     written = write_files(a["folder"], build_connection.files(a["description"], a.get("routes"), a.get("standIn")))
-    return schema_said(report.answer(written=written))
+    return schema_said(report.answer(written=written, **more))
 
 
 @tool("propose_connection",
@@ -2946,6 +3018,7 @@ def write_connection(a):
                                              "has, so that only how it fails is checked")),
       ["description", "note"], read_only=False)
 def propose_connection(a):
+    a, wrote = with_batches(a)
     report = build_connection.check(SCHEMA, a["description"], a.get("routes"), a.get("standIn"))
     if report.problems:
         return schema_said(report.answer(said="Not proposed: fix the problems first."))
@@ -2957,7 +3030,7 @@ def propose_connection(a):
     payload = {"file": written["connector.yaml"]}
     if routes is not None:
         payload["routes"] = routes
-    more = {}
+    more = dict(wrote)
     if "stand-in.yaml" in written:
         payload["standIn"] = written["stand-in.yaml"]
     elif a.get("removeStandIn"):
@@ -3466,18 +3539,20 @@ def write_solution(a):
       "checked by approved scenarios (`notReady`): until they are, the solution is not ready to go live.",
       {"folder": SOLUTION_ARGS["folder"], "solution": SOLUTION_ARGS["solution"],
        "connections": {"type": "array", "items": {"type": "object"},
-                       "description": "the solution's new or changed connections: [{description, routes}]"},
+                       "description": "the solution's new or changed connections: [{description, routes, standIn}]"},
        "note": dict(S, description="why, in words the person who applies the drafts will read")},
       ["folder", "solution", "note"], read_only=False)
 def propose_solution(a):
     folder = os.path.abspath(os.path.expanduser(a["folder"]))
     solution = a["solution"]
-    connections = [c for c in a.get("connections") or [] if isinstance(c, dict)]
+    connections = [with_batches(c)[0] for c in a.get("connections") or [] if isinstance(c, dict)]
     found = {"connections": {}}
+    connections_left = []
     for c in connections:
-        report = build_connection.check(SCHEMA, c.get("description"), c.get("routes"))
+        report = build_connection.check(SCHEMA, c.get("description"), c.get("routes"), c.get("standIn"))
         if report.problems:
             found["connections"][str((c.get("description") or {}).get("connector"))] = report.problems
+        connections_left += [dict(x, connection=str((c.get("description") or {}).get("connector"))) for x in report.left]
     report = build_solution.check(SCHEMA, folder, solution, known_here(None, None, [c.get("description") for c in connections]))
     if report.problems or any(found["connections"].values()):
         return schema_said(report.answer(connectionProblems=found["connections"], said="Nothing was proposed: fix the problems first."))
@@ -3515,8 +3590,10 @@ def propose_solution(a):
         workflows_here = set()
 
     for c in connections:
-        written = build_connection.files(c["description"], c.get("routes"))
+        written = build_connection.files(c["description"], c.get("routes"), c.get("standIn"))
         payload = {"file": written["connector.yaml"]}
+        if "stand-in.yaml" in written:
+            payload["standIn"] = written["stand-in.yaml"]
         routes = next((t for n, t in written.items() if n.startswith("routes/")), None)
         if routes is not None:
             payload["routes"] = routes
@@ -3582,7 +3659,7 @@ def propose_solution(a):
     if unreadable:
         answer["obligationsUnread"] = unreadable
     if drafts:
-        answer["left"] = report.left + build_solution.what_is_left(solution, [c.get("description") for c in connections])
+        answer["left"] = connections_left + report.left + build_solution.what_is_left(solution, [c.get("description") for c in connections])
     return schema_said(dict(answer, **{"drafts": drafts, "applyInThisOrder": [d["what"] for d in drafts],
                         "unchanged": unchanged,
                         "said": ("The drafts are under Changes. Proposed is not ready: tell the user what is left (notReady, left, "

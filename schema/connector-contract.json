@@ -56,7 +56,7 @@
       "rule": "true when the program is certain that the system did not carry the call out: it could not be connected to (refused, its name not known, no connection in time) or asked to wait (429), and no request that may change something (other than GET, HEAD, OPTIONS) left before that in the same call, nor was anything sent otherwise than over the web; or the connection has no settings from the core yet. The core then sends even a command that says repeatable: false again. Absent: it is not known, as after no answer in time, a call broken off, 5xx or an answer that cannot be read. The program works it out; a route does nothing for it. What a helper called in an expression changes is not seen, so a command does not change something by such a helper and then go on over the web."
     }
   },
-  "checked": "Every connection is put through the situations of contract-set.json against a stand-in of its system (stand-in.schema.json) before it ships: the system refusing, finding nothing, not answering, answering something that cannot be read, refusing the sign-in, a command repeated with the same key, each refusal the description names, and whether what was asked for reaches the system. Each source of events is put through its own: an event arriving whole, one the connection does not support, the same one twice, two different ones, the platform not taking events, and the sign-in refused.",
+  "checked": "Every connection is put through the situations of contract-set.json against a stand-in of its system (stand-in.schema.json) before it ships: the system refusing, finding nothing, not answering, answering something that cannot be read, refusing the sign-in, a command repeated with the same key, each refusal the description names, and whether what was asked for reaches the system. Each source of events is put through its own: an event arriving whole, one the connection does not support, the same one twice, two different ones, many at once, going on after a restart, the platform not taking events, and the sign-in refused. A connection that tells of events does not pass until its stand-in says how the system hands out many of them (batch).",
   "events": {
     "pulled": {
       "arguments": {
@@ -78,7 +78,7 @@
         "nextCursor": "where to go on from",
         "hasMore": "true when there are more right away"
       },
-      "rule": "Keep no state: the core keeps the cursor"
+      "rule": "Keep no state: the core keeps the cursor. Give every event the system answered with, oldest first, and a nextCursor exactly after the last of them: one place too far loses the next event for good"
     },
     "pushed": {
       "to": "direct:agentricos.events.publish",

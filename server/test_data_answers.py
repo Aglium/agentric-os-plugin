@@ -112,6 +112,43 @@ class Shown(unittest.TestCase):
         self.assertEqual(said["undecidedValues"], [{"step": "Look at the parcel", "values": ["size", "colour"]}])
         self.assertIn("broken", said["rules"])
 
+    UNSEEN = dict(VIEW, broken=0, notShown=1, cannotBeChecked=1, lines=[
+        dict(NOTE, verdict="holds", checkable=True, confirmed=None, shown=[
+            {"name": "note", "stepName": "Look at the parcel", "verdict": "holds", "checkable": True, "inPlace": "none given",
+             "givenTo": ["Write the label"]}]),
+        dict(WEIGHT, verdict="not shown", checkable=False, confirmed=None, why="the workflow uses no “mass” of that step", shown=[
+            {"name": "mass", "stepName": "Look at the parcel", "verdict": "not shown", "checkable": False, "scenario": None,
+             "inPlace": None, "givenTo": [], "usedValues": ["weight", "note"]}])])
+
+    def test_a_line_that_cannot_be_checked_is_told_apart_with_the_names_to_use(self):
+        said = server.data_said(self.UNSEEN)
+        self.assertIn("1 of its lines cannot be checked", said["notReadyBecause"])
+        first, second = said["lines"]
+        self.assertEqual((first["verdict"], first["why"]), (server.CANNOT_BE_CHECKED, "the workflow uses no “mass” of that step"))
+        self.assertIn("correct the line", first["toDo"])
+        self.assertEqual(first["values"][0]["theWorkflowUses"], ["weight", "note"])
+        self.assertNotIn("goesTo", first["values"][0])
+        self.assertEqual((second["values"][0]["inItsPlace"], second["values"][0]["goesTo"]), ("none given", ["Write the label"]))
+        self.assertEqual(said["counts"]["cannotBeChecked"], 1)
+
+    def test_a_value_broken_by_the_drawing_needs_no_scenario(self):
+        said = server.value_said({"name": "weight", "verdict": "broken", "said": "written by hand", "scenario": None,
+                                  "checkable": True, "inPlace": "1", "givenTo": []})
+        self.assertIn("drawn", said["shownBy"])
+        self.assertIn("choose a way", said["goesTo"])
+
+    def test_a_run_says_once_what_it_could_not_follow_and_is_not_called_ready(self):
+        unseen = [{"line": "Weight of the parcel", "step": "sendParcel/look", "value": "mass", "said": "it cannot be checked"}]
+        run = server.scenario_run({"state": "done", "passed": True, "scenarios": 2, "results": [
+            {"name": "a", "passed": True, "dataNotChecked": unseen}, {"name": "b", "passed": True, "dataNotChecked": unseen}]})
+        self.assertIn("not ready", run["dataNotChecked"]["said"])
+        self.assertEqual(run["dataNotChecked"]["values"][0]["line"], "Weight of the parcel")
+        self.assertTrue(all("dataNotChecked" not in r for r in run["results"]))
+        self.assertIn("dataNotChecked", server.scenario_result({"name": "a", "dataNotChecked": unseen}))
+        with mock.patch.object(server, "call", return_value=self.UNSEEN):
+            said = server.after_run_said(None, server.data_brief({"workflow": "sendParcel"}))
+        self.assertIn("lines that cannot be checked, which no scenario settles: “Weight of the parcel”", said["stillOpen"])
+
     def test_without_a_run_it_says_to_run_the_scenarios(self):
         said = server.data_said(dict(VIEW, at=None, rules=[]))
         self.assertIn("not run", said["run"])

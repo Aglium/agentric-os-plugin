@@ -130,6 +130,26 @@
       "passes": "Exactly the events the example gives arrive, each with eventId, type, subjectType, subjectId, occurredAt, every detail the description promises of its kinds and values, and the values the example says; the system is told it was received. A pushed source no route hands events of over fails without a stand-in too."
     },
     {
+      "key": "eventsAllArrive",
+      "on": "source",
+      "said": "Many events at once all arrive",
+      "of": "every source",
+      "needsStandIn": "the source's batch: an event with its number, and how the system hands events out; without it the source fails",
+      "standIn": [{"key": "batch", "does": "has one event from before when the connection first asks, then 6 more at once, handed out as batch says; the core's questions take at most 5 at a time, go on from the cursor they were given and end when nothing more comes"}, {"key": "not-said", "does": "the stand-in has no batch for the source: failed, with what to add"}],
+      "expect": {"arrives": "each of the 6, once, in the order they happened"},
+      "passes": "None is lost, none comes twice, and they come in order. Of one that is lost the report says whether the system gave it and it was not passed on, or was never asked for it because the connection had moved past it."
+    },
+    {
+      "key": "goesOnAfterRestart",
+      "on": "source",
+      "said": "After a restart nothing is lost and nothing comes again",
+      "of": "every source",
+      "needsStandIn": "the source's batch",
+      "standIn": [{"key": "restarted", "does": "after the 6, the program is stopped, 3 more events happen, and it is started again: the core asks on from the last cursor it was given, a route that asks by itself goes on by itself, a system that calls calls again"}],
+      "expect": {"arrives": "the 3, once, in order, and none of the 6 again"},
+      "passes": "What the connection goes on from (nextCursor, or what the system was told) is exactly after the last event it handed over. Where a place may be shared (from.exact: false), an event that comes again with the same eventId is no fault."
+    },
+    {
       "key": "eventNotSupported",
       "on": "source",
       "said": "What the connection does not support is not lost in silence",

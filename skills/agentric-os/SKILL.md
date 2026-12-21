@@ -250,6 +250,16 @@ that matter, before it goes live. So every new workflow and every change of one 
      line holds a change back, and a value a confirmed line answers for is no longer asked about as a situation or a
      question. A solution installed from a folder brings its lines confirmed, so whoever installs it answers for them:
      never install one whose lines the owner has not read.
+   - **A line is about values the workflow uses, by the names it uses.** Take them from the step's real output (its
+     drawing, or `theWorkflowUses` after a run), never from how the owner calls them: the owner's words are the line's
+     name. A step that asks an agent gives `reply`, `summary`, `outcome`; what a case began with is `<workflow>/start` with
+     the event's own names. A line the check cannot follow comes as `cannot be checked here`, with why; one more scenario
+     does not help, only correcting the line (`theWorkflowUses` lists the names), and a run lists them in
+     `dataNotChecked`. **Never call a workflow ready while a line cannot be checked**, however many scenarios passed:
+     tell the owner which line it is and why. Say too what stood in a value's place (`inItsPlace`) and which steps it goes
+     to (`goesTo`). A line may be broken by how the workflow is drawn, with no scenario to show. After the installation
+     was upgraded, run a workflow's scenarios as it is live once before you change it: until then nobody can tell
+     whether a line was broken before.
    - **Five rules every case keeps** come with the platform; nobody writes or confirms them. Each run of the scenarios
      judges them: no request is lost, at most one answer to a request, the answer goes to whoever asked, “done” is said
      only after confirmation, and nothing goes out without the approval it needs. Beside each scenario that ends as
@@ -397,15 +407,23 @@ installation is reached (then the installation checks again when a draft is prop
   system before it ships: the system refusing, finding nothing, not answering, answering something that cannot be
   read, refusing the sign-in, a command repeated with the same key, each refusal it names, every argument reaching the
   system whole, and its events arriving whole, once, told apart, and not lost when the platform cannot take them or
-  receiving stops. A command whose repeat is not harmless says `repeatable: false`; what cancels one goes inside `redo`
+  receiving stops, many at once and across a restart too. A command whose repeat is not harmless says `repeatable: false`; what cancels one goes inside `redo`
   (`{kind: creates, undo: {operation, arguments}}`), never beside it. What a source of events also receives and does not
   pass on is named under its `leavesOut`, in words for the people who choose the events. Write its stand-in
   (`standIn`, kept as stand-in.yaml beside connector.yaml) from the system's documentation, with made-up values only:
   what the system answers each operation, what it answers the same change twice (`twice`; unsaid, it is taken to do
   it again), what each request has to carry (`request`, with `${arg.<name>}` where an argument goes), how it gives its
-  events (`events`: ordinary ones and those not supported), where it takes a repeat key (`idempotency`), how it refuses a sign-in, and what it answers for each named
+  events (`events`: ordinary ones, those not supported, and `batch`, many at once), where it takes a repeat key (`idempotency`), how it refuses a sign-in, and what it answers for each named
   refusal. `check_connection` checks it and says in `contractSet` which situations will run and which stay unchecked
-  until the stand-in says what they need. A system that does not let the connection in (a wrong or withdrawn key) is
+  until the stand-in says what they need. **A connection that tells of events does not pass without `batch`**: a route
+  that takes only the last event of an answer, or moves its cursor one place too far, works with each event tried alone
+  and loses messages in use. Give three ordinary events (two about one subject). For a system that calls the
+  connection, `batch` is then written for you (`batchWritten`: hold it against the documentation). For one that is
+  asked, read in its documentation from which place it gives events and how many at once, and say only that,
+  `batch: {from: {query: offset, first: "${41+n}", forgets: true}, limit: {query: limit, most: 100}}` (`first` when it
+  gives the event at that place too, `after` when only later ones); the rest is written. Never describe it kinder than it
+  is, and never guess: `left` says what is missing. In the routes hand over every event of the answer, oldest first, with
+  `nextCursor` exactly after the last of them. A system that does not let the connection in (a wrong or withdrawn key) is
   refused with `Refusal$NotLetIn` in words that send the person to the connection's settings: the caller is told the
   settings need fixing, never "refused" or "try again later". `propose_connection` sends the stand-in with the draft;
   leaving it out keeps the one the connection has, and only `removeStandIn`, on the user's word, takes it away. The

@@ -146,6 +146,10 @@ Beside the lines, `get_data` shows the five rules every case keeps, as the runs 
 one answer, the answer goes to whoever asked, “done” only after confirmation, nothing goes out without the approval it
 needs), each with why when it does not hold, and what they cannot see; a run of the scenarios says a broken one first.
 
+A line that names a value the workflow does not use, or one the check cannot follow, is said to be impossible to check,
+with why and with the names the workflow does use; the agent corrects it with you and does not call the workflow ready
+until then. For each value it also says what stood in its place and which steps it goes to.
+
 **Putting a change back is a draft too.** `revert_change` writes a draft that would put back what was there before an
 applied change; nothing is put back until that draft is applied, and the agent says so (`nextStep`), never that the
 change was undone. When the same thing was changed again since, the installation refuses and says by whom and when; the
@@ -188,7 +192,9 @@ Camel, including pages and webhooks a connection serves at `/connections/<name>/
 it gives a case, what a paid call cost, the ways an action may be refused that a workflow should tell apart, each
 with a reason and when it happens, and a stand-in of its system that the situations every connection is checked in
 are run against: the plugin says which will run and which stay unchecked, sends the stand-in with a proposed
-connection, and passes on how the installation's own check of it came out, what failed first, in words), workflows made of the platform's blocks (a step may handle each refusal its
+connection, and passes on how the installation's own check of it came out, what failed first, in words; for a connection
+that tells of events the stand-in also says how the system hands out many at once, which the plugin writes from the
+examples where they say enough and otherwise asks for, since without it the connection does not pass), workflows made of the platform's blocks (a step may handle each refusal its
 operation names apart, by its reason; a step of one may run another
 published workflow inside the same case, chosen by its key or by what an earlier step decided, with the values it hands
 over and takes back; when the workflow run concludes or escalates, the whole case ends so, and what it earns counts for the case), tables of rules, calculations written line by line (lines of words, such as a company's name, among them), a workflow's scenarios, and whole solutions. Each is checked before anything is written or
