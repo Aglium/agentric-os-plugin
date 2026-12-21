@@ -1051,6 +1051,10 @@ def change(answer):
             lead["canBeApplied"] = "no: fix the problems first (update_change)"
         elif answer.get("liveChanged"):
             lead["canBeApplied"] = "no: what is live changed since; propose it again from what is live now"
+        elif isinstance(answer.get("check"), dict) and answer["check"].get("state") == "held":
+            lead["canBeApplied"] = "not yet: its check holds it back. " + str(answer["check"].get("said") or "")
+        elif isinstance(answer.get("check"), dict):
+            lead["canBeApplied"] = "not known here: its checks may hold it back; nothing is live until it is applied"
         else:
             lead["canBeApplied"] = "yes; nothing is live until it is applied"
     lead.update({k: v for k, v in answer.items() if k not in lead and not (k == "nextStep" and v is None)})
@@ -2152,7 +2156,7 @@ def with_obligations(draft):
     workflows, said, unchecked = draft_obligations(draft["id"])
     if workflows is None or said:
         draft = dict({"notReady" if unchecked else "obligations": said}, **draft)
-    if unchecked and str(draft.get("canBeApplied") or "").startswith("yes"):
+    if unchecked and str(draft.get("canBeApplied") or "").startswith(("yes", "not known")):
         draft["canBeApplied"] = "not yet: what is listed under notReady is open and holds it back"
     elif workflows is None and str(draft.get("canBeApplied") or "").startswith("yes"):
         draft["canBeApplied"] = "not known: what is open could not be read, and the installation holds it back if something is"

@@ -211,6 +211,15 @@ class WhatIsLeft(unittest.TestCase):
         self.assertTrue(draft["canBeApplied"].startswith("not yet"), draft)
         self.assertIn("never write a scenario with the value missing", draft["notReady"])
 
+    def test_a_draft_its_check_holds_back_is_not_said_to_be_applicable(self):
+        draft = {"id": "c1", "kind": "connection", "status": "DRAFT", "problems": []}
+        held = server.change(dict(draft, check={"state": "held", "said": "It did not pass a situation."}))["canBeApplied"]
+        self.assertTrue(held.startswith("not yet") and held.endswith("It did not pass a situation."), held)
+        self.assertTrue(server.change(dict(draft, check={"state": "to see", "said": None}))["canBeApplied"].startswith("not known"))
+        # nothing checks it, or an installation from before `check`
+        self.assertTrue(server.change(dict(draft, check=None))["canBeApplied"].startswith("yes"))
+        self.assertTrue(server.change(draft)["canBeApplied"].startswith("yes"))
+
     def test_what_holds_nothing_back_and_is_not_shown_is_said(self):
         said = server.unsettled_said([{"workflowName": "W", "counts": {"noticed": 1, "cannotTell": 2}}])
         self.assertIn("at 1 place, the case says something is wrong", said)
