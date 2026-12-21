@@ -5,6 +5,10 @@ does adds a line under Unreleased in the same commit (see AGENTS.md).
 
 ## Unreleased
 
+## 0.4.4 — 2026-12-21
+
+In step with platform 0.4.4.
+
 - A draft its check already holds back no longer reads as one that can be applied: `canBeApplied` says that its check holds it back and why, and that it is not known where the draft's checks are only told on its own page. **Needs:** an installation that gives `check` with a change; with an earlier one it reads as before.
 
 - A connection that tells of events is built with how its system hands out many at once (`batch` in its stand-in), without which it no longer passes the installation's check. For a system that calls the connection it is written from the ordinary examples; for one that is asked for its events, say from which place it gives them and how many (`from`, `limit`), as its documentation has it, and the rest is written. `check_connection`, `write_connection` and `propose_connection` give what was written (`batchWritten`), say under `left` in plain words what is missing where the examples do not say enough, and warn of a batch that would hide a loss. `propose_solution` sends the stand-in of a connection given with one, and a stand-in may answer the operation a source is asked with. **Needs:** `agentric-os-schema` db3309b (its copy synced), `agentric-os-runner` 0a089d7; an older installation is not asked for `batch`.
