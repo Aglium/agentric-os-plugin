@@ -287,7 +287,7 @@ that matter, before it goes live. So every new workflow and every change of one 
    `check_scenarios` until `canBeProposed`, then `propose_scenarios` (or `write_scenarios` into a solution).
    Scenarios you write are suggestions: only scenarios a person approved hold a change back. You never approve criteria
    yourself. **Approving needs the person's explicit word, every time:**
-   - Show the user each scenario in full as it is worded now (`get_scenarios`): what starts the case, what the systems
+   - Show the user each scenario in full as it is worded now (`get_scenarios` with its name in `names`): what starts the case, what the systems
      and people answer, what must and must never come of it. A list of names or a summary is not enough.
    - Ask plainly whether they approve these scenarios, naming them, and wait for the answer.
    - Only after a clear yes for those names, call `approve_scenarios` with those names alone and their answer, quoted as
@@ -316,18 +316,20 @@ that matter, before it goes live. So every new workflow and every change of one 
    money. When it costs anything, or nobody can tell, run only once the user agreed (`costAgreed: true`; without it
    `run_scenarios` starts nothing and says the cost). Then `run_scenarios` with the `changeId` runs them on exactly what
    it would make live, on a copy rolled back afterwards: nothing is sent, no system is called. A run goes on in the background: `run_scenarios` follows it for up to a minute, then says how far
-   it got; follow it with `get_scenario_run` (what each scenario came to, short enough to ask for as often as needed),
+   it got; follow it with `get_scenario_run` (what it is doing now, why each scenario that did not go as expected did not, the names of those
+   that did; short enough to ask for as often as needed),
    or stop it with `stop_scenario_run` (it stops at once and passes nothing). A scenario that could not be run (the
    spending limit reached) fails. One whose event opened no case ends as not opened, with why in `said`. Read each
    failing one (`said`, `differences`, then `get_scenario_result` with the run's id and its name for its `steps`: the
-   steps and each way taken between them, from → to with the way's name), fix the workflow, not the scenario, and run
+   steps and each way taken between them, from → to with the way's name; with `brief` only what the agents said and what
+   would have gone out), fix the workflow, not the scenario, and run
    again. A set of scenarios too large to pass as an argument is written to a JSON file and given by its path
    (`scenariosFile`); a large payload of a draft likewise (`payloadFile`).
-   Say what the run cost (`spent`). Each result says which situations its case went through (`covers`), and the run
-   says how many the approved scenarios still leave not checked (`coverage`, with the first of them in words): write
+   Say what the run cost (`spent`). `get_scenario_result` says which situations a case went through (`covers`), and the
+   run says how many the approved scenarios still leave not checked (`coverage`, with the first of them in words): write
    scenarios for those too, or tell the user why not.
 6. **Show the evidence.** Give the user the run itself: which scenarios passed, which did not and how they differ,
-   which of them a person approved (`approved` of each result; only those hold anything), what the run cost, and its
+   which of them a person approved (`approved`, `approvedByAPerson`; only those hold anything), what the run cost, and its
    id (`get_scenario_run`). Never say "I checked it" or "it works" without a run that shows it.
    Say also what the scenarios do not cover, such as the real systems' answers: a case in Test run shows that.
 7. **Apply**, on the user's explicit word, once the run on that draft passed and nothing it is obliged to have

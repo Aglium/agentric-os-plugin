@@ -156,7 +156,9 @@ class Shown(unittest.TestCase):
             {"name": "a", "passed": True, "dataNotChecked": unseen}, {"name": "b", "passed": True, "dataNotChecked": unseen}]})
         self.assertIn("not ready", run["dataNotChecked"]["said"])
         self.assertEqual(run["dataNotChecked"]["values"][0]["line"], "Weight of the parcel")
-        self.assertTrue(all("dataNotChecked" not in r for r in run["results"]))
+        self.assertEqual(run["wentAsExpected"]["count"], 2)
+        once = server.scenario_run({"state": "done", "passed": True, "scenarios": 1, "dataNotChecked": unseen, "results": [{"name": "a", "passed": True}]})
+        self.assertEqual(once["dataNotChecked"], run["dataNotChecked"])
         self.assertIn("dataNotChecked", server.scenario_result({"name": "a", "dataNotChecked": unseen}))
         with mock.patch.object(server, "call", return_value=self.UNSEEN):
             said = server.after_run_said(None, server.data_brief({"workflow": "sendParcel"}))

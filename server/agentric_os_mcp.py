@@ -226,7 +226,7 @@ def send(method, path, data, content_type, query=None, timeout=None):
     if query:
         query = {k: v for k, v in query.items() if v is not None and v != ""}
         if query:
-            url += "?" + urllib.parse.urlencode(query)
+            url += "?" + urllib.parse.urlencode(query, doseq=True)
     request = urllib.request.Request(url, data=data, method=method)
     request.add_header("Authorization", "Bearer " + token)
     request.add_header("Accept", "application/json")
@@ -1783,15 +1783,31 @@ def steps_said(steps):
     return said[:first + 1] + [{"way": "… %d more ways taken …" % between}] + kept + said[last:]
 
 
+# what a run says of a scenario that did not go as expected; the rest of it is read on its own (get_scenario_result)
+OF_A_RUN = ("name", "passed", "approved", "ends", "outcome", "said", "differences", "cost", "mostCost")
+
+
+def went_as_expected(results):
+    """The scenarios of a run that went as expected, by name: nothing more is needed of them, however many there are."""
+    said = {"count": len(results)}
+    for key, approved in (("approvedByAPerson", True), ("notApproved", False)):
+        names = [r.get("name") for r in results if bool(r.get("approved")) == approved]
+        if names:
+            said[key] = names
+    return said
+
+
 def scenario_run(answer):
     """A run of a workflow's scenarios with what matters first: how far it is, passed or not, in the installation's words,
-    what it cost; the scenarios that did not come out as expected ahead of those that did."""
+    what it cost; why each scenario that did not come out as expected did not, and the names of those that did. Short
+    however many scenarios there are."""
     if not isinstance(answer, dict) or ("results" not in answer and "state" not in answer):
         return answer
     n, failed, state = answer.get("scenarios"), answer.get("failed"), answer.get("state")
     if state == "running":
-        said = "running: %s of %s scenarios done%s; get_scenario_run with id %s follows it, stop_scenario_run stops it" % (
-            answer.get("done") or 0, n, ", stopping after the one it is on" if answer.get("stopping") else "", answer.get("id"))
+        said = "running: %s of %s scenarios done%s%s; get_scenario_run with id %s follows it, stop_scenario_run stops it" % (
+            answer.get("done") or 0, n, ", %s of them not as expected" % failed if failed else "",
+            ", stopping after the one it is on" if answer.get("stopping") else "", answer.get("id"))
     elif state == "stopped":
         said = "stopped before the end, so it passes nothing%s" % (": " + answer["said"] if answer.get("said") else "")
     else:
@@ -1799,21 +1815,26 @@ def scenario_run(answer):
                                       else "did not pass: %s of %s scenarios did not come out as expected" % (failed, n))
     lead = {"run": said, "passed": answer.get("passed"), "workflow": answer.get("workflowName") or answer.get("workflow"),
             "version": answer.get("version"), "spent": answer.get("spent")}
+    if state == "running" and answer.get("doing"):
+        lead["doingNow"] = answer["doing"]
     if "estimate" in answer or "limit" in answer:
         lead["cost"] = "it " + cost_said(answer.get("estimate"), answer.get("limit"))
     if answer.get("changeId"):
         lead["onDraft"] = answer["changeId"]
-    results = [scenario_result(r) for r in answer.get("results") or []]
-    # every result of a run lists the same values it could not follow: said once, ahead of the results
-    unseen = next((r["dataNotChecked"] for r in results if isinstance(r, dict) and r.get("dataNotChecked")), None)
+    results = [r for r in answer.get("results") or [] if isinstance(r, dict)]
+    # the same for every scenario of a run: said once, ahead of the results; an earlier installation says it in each
+    unseen = not_checked_said(answer.get("dataNotChecked") or next((r["dataNotChecked"] for r in results if r.get("dataNotChecked")), []))
     if unseen:
         lead["dataNotChecked"] = {"said": "Lines about the data that cannot be checked, whatever the scenarios came to: the workflow "
                                           "is not ready until they are corrected (get_data says which names it uses).",
                                   "values": unseen}
-        results = [{k: v for k, v in r.items() if k != "dataNotChecked"} if isinstance(r, dict) else r for r in results]
-    lead["results"] = [r for r in results if isinstance(r, dict) and not r.get("passed")] + \
-                      [r for r in results if not (isinstance(r, dict) and not r.get("passed"))]
-    lead.update({k: v for k, v in answer.items() if k not in lead and k not in ("said", "results")})
+    # an earlier installation gives with each scenario all that would have gone out, which may be megabytes
+    lead["notAsExpected"] = [scenario_result({k: r[k] for k in OF_A_RUN if k in r}) for r in results if not r.get("passed")]
+    if any(r.get("passed") for r in results):
+        lead["wentAsExpected"] = went_as_expected([r for r in results if r.get("passed")])
+    if results:
+        lead["details"] = "get_scenario_result with this run's id and a scenario's name says what happened in it"
+    lead.update({k: v for k, v in answer.items() if k not in lead and k not in ("said", "results", "doing", "dataNotChecked")})
     return lead
 
 
@@ -2506,19 +2527,25 @@ def still_open_said(covered, data=None):
 
 # the wording (digest) of each scenario as get_scenarios last showed it, by workflow: an approval is of what was shown
 SHOWN_WORDING = {}
+# how the scenarios of a workflow stand, without how all of them are worded, which may be megabytes
+BRIEF = {"brief": "true"}
 
 
 @tool("get_scenarios",
-      "A workflow's scenarios: the situations it is tried on and what the case has to come to in each, whether a person "
-      "approved each as it is worded now (only approved ones hold a change back), what a run should cost on AI, a draft "
+      "A workflow's scenarios, each with its name, what it is about, how it went and whether a person "
+      "approved it as it is worded now (only approved ones hold a change back), what a run should cost on AI, a draft "
       "of its scenarios waiting to be applied, whether this access may approve (only where an administrator gave "
       "it the right, on a person's word) or override (an access token never may), each tenant's own version, and where it stands: none, running, not run, out of date, passed or failed, "
-      "with the installation's words and its last runs. With `changeId` instead: what running the scenarios a draft is "
+      "with the installation's words and its last runs. The scenarios themselves are long, so they come only for those "
+      "named in `names`: in full as they are worded now (the situation each is tried on, what the systems, agents and "
+      "people answer, what the case has to come to), with how each went last. With `changeId` instead: what running the scenarios a draft is "
       "checked against would take: each workflow it changes, how many are approved, which approved ones it takes away "
       "or rewords, a draft of scenarios waiting beside that is run with it and how it changes the criteria, whether it "
       "switches a workflow to Live, what it costs, and how they went on it. Read it before run_scenarios, and tell the "
       "user what a run costs.",
-      {"workflow": dict(S, description="workflow key"), "changeId": S})
+      {"workflow": dict(S, description="workflow key"),
+       "names": {"type": "array", "items": S, "description": "the scenarios to give in full, by name; a few at a time"},
+       "changeId": S})
 def get_scenarios(a):
     if a.get("changeId"):
         answer = call("GET", "/api/changes/%s/scenarios" % quote(a["changeId"]))
@@ -2538,10 +2565,27 @@ def get_scenarios(a):
         return lead
     if not a.get("workflow"):
         raise Refused("Say which workflow (workflow), or which draft (changeId).")
-    answer = call("GET", "/api/case-types/%s/scenarios" % quote(a["workflow"]))
+    names = [str(n) for n in a.get("names") or []]
+    answer = call("GET", "/api/case-types/%s/scenarios" % quote(a["workflow"]), query=dict(BRIEF, **({"name": names} if names else {})))
     if not isinstance(answer, dict):
         return answer
-    SHOWN_WORDING[a["workflow"]] = {e.get("name"): e.get("digest") for e in answer.get("each") or [] if isinstance(e, dict)}
+    answer = dict(answer)
+    count = len(answer.get("each") or answer.get("scenarios") or [])
+    each = [e for e in answer.get("each") or [] if isinstance(e, dict)]
+    # an earlier installation gives the wording of all of them whatever is asked
+    worded = [s for s in answer.pop("scenarios", None) or [] if isinstance(s, dict) and s.get("name") in names]
+    shown = {s["name"] for s in worded}
+    SHOWN_WORDING.setdefault(a["workflow"], {}).update({e.get("name"): e.get("digest") for e in each if e.get("name") in shown})
+    if names:
+        missing = [n for n in names if n not in shown]
+        if missing:
+            answer["notThere"] = "The workflow has no scenario called %s." % ", ".join("“%s”" % n for n in missing)
+        answer["scenarios"] = worded
+        answer["each"] = [e for e in each if e.get("name") in shown]
+    else:
+        answer["each"] = [{k: v for k, v in e.items() if k not in ("digest", "tried", "userWords")} for e in each]
+        if each:
+            answer["inFull"] = "get_scenarios with `names` gives scenarios in full, as they are worded now"
     lead = {"workflow": answer.get("workflowName") or answer.get("workflow"), "state": answer.get("state"),
             "said": answer.get("said") or SCENARIO_STATES.get(answer.get("state"))}
     if answer.get("state") in SCENARIO_STATES and answer.get("said"):
@@ -2550,7 +2594,7 @@ def get_scenarios(a):
         lead["unchecked"] = answer["unchecked"]
     if "approved" in answer:
         lead["approved"] = "%s of %s, by a person; only those hold a change back" % (
-            answer["approved"], len(answer.get("each") or answer.get("scenarios") or []))
+            answer["approved"], count)
     criteria = criteria_said(answer, live=True)
     if criteria:
         lead["criteria"] = criteria
@@ -2568,7 +2612,7 @@ def run_estimate(a):
         if a.get("changeId"):
             told = call("GET", "/api/changes/%s/scenarios" % quote(a["changeId"]))
         else:
-            told = call("GET", "/api/case-types/%s/scenarios" % quote(a["workflow"]))
+            told = call("GET", "/api/case-types/%s/scenarios" % quote(a["workflow"]), query=BRIEF)
     except Refused:
         return None, None, {}
     told = told if isinstance(told, dict) else {}
@@ -2689,7 +2733,7 @@ def coverage_after(a):
             covered = [coverage_said(w["coverage"], w.get("workflowName") or w.get("workflow"))
                        for w in (told or {}).get("workflows") or [] if isinstance(w, dict) and w.get("coverage")]
             return covered or None
-        told = call("GET", "/api/case-types/%s/scenarios" % quote(a["workflow"]))
+        told = call("GET", "/api/case-types/%s/scenarios" % quote(a["workflow"]), query=BRIEF)
     except Refused:
         return None
     return coverage_said(told["coverage"]) if isinstance(told, dict) and told.get("coverage") else None
@@ -2697,17 +2741,15 @@ def coverage_after(a):
 
 @tool("get_scenario_run",
       "One run of a workflow's scenarios (its id from run_scenarios or get_scenarios): how far it got (running, done, "
-      "stopped), passed or not, what it cost, and for each scenario run so far what it came to: whether a person "
-      "approved it, passed or not, what was said, how it differs from what was expected, what it went through of what "
-      "the workflow is obliged to have checked (`covers`), and what it cost. Light enough to follow a long run with. "
-      "What happened in one scenario step by step: get_scenario_result. A scenario whose event opened no case ends as "
+      "stopped), what it is doing just now, when it began and ended, passed or not, what it cost; for each scenario that "
+      "did not go as expected so far whether a person approved it, what was said, how it differs from what was expected "
+      "and what it cost (`notAsExpected`), and the names of those that did (`wentAsExpected`). Short however many "
+      "scenarios there are, so a long run is followed with it. "
+      "What happened in one scenario: get_scenario_result. A scenario whose event opened no case ends as "
       "not opened, with why.",
       {"id": S}, ["id"])
 def get_scenario_run(a):
-    run = scenario_run(call("GET", "/api/scenario-runs/%s" % quote(a["id"])))
-    if isinstance(run, dict) and run.get("results"):
-        run["details"] = "get_scenario_result with this run's id and a scenario's name says what happened in it step by step"
-    return run
+    return scenario_run(call("GET", "/api/scenario-runs/%s" % quote(a["id"])))
 
 
 @tool("get_scenario_result",
@@ -2715,10 +2757,13 @@ def get_scenario_run(a):
       "scenario's name): what it came to and how it differs from what was expected, the steps the case went through "
       "and the ways taken between them, each way in one line (in the workflows it ran too), the actions it took, the "
       "reads it made (`reads`), the approvals it asked, the values it came to, what agents that handled it did, and what "
-      "it cost. Read it for a scenario that did not come out as expected, to see where the case went otherwise.",
-      {"id": dict(S, description="the run's id"), "name": dict(S, description="the scenario's name")}, ["id", "name"])
+      "it cost. Read it for a scenario that did not come out as expected, to see where the case went otherwise. With "
+      "`brief` only what it came to, what the agents said and what would have gone out, with whatever is very long cut: "
+      "read it first where an action carries a lot, such as the figures of a document.",
+      {"id": dict(S, description="the run's id"), "name": dict(S, description="the scenario's name"), "brief": {"type": "boolean"}},
+      ["id", "name"])
 def get_scenario_result(a):
-    return scenario_result(call("GET", "/api/scenario-runs/%s/result" % quote(a["id"]), query={"name": a["name"]}))
+    return scenario_result(call("GET", "/api/scenario-runs/%s/result" % quote(a["id"]), query=dict({"name": a["name"]}, **(BRIEF if a.get("brief") else {}))))
 
 
 @tool("stop_scenario_run",
@@ -2741,7 +2786,7 @@ def control_center_link(path):
 @tool("approve_scenarios",
       "Pass on a person's approval of scenarios of a workflow as they are worded now (`approve`); only approved "
       "scenarios hold a change back. Every time, first show the user each of these scenarios in full as get_scenarios "
-      "gives it now, ask plainly whether they approve these, and call this only after a clear yes for these names, with "
+      "with their `names` gives it now, ask plainly whether they approve these, and call this only after a clear yes for these names, with "
       "that answer quoted in `userWords`. Never on your own initiative, never from an earlier or general yes (\"go "
       "on\", \"do everything\"), never for a scenario the user has not seen: an AI never approves its own criteria. "
       "The approval is of the wording get_scenarios last showed; one reworded since is refused. It is recorded as given "
@@ -2766,17 +2811,22 @@ def approve_scenarios(a):
         words = a.get("userWords")
         if not isinstance(words, str) or not words.strip():
             raise Refused("Nothing was approved: approving needs the user's own words (userWords). Show them each of "
-                          "these scenarios in full as get_scenarios gives it now, ask whether they approve these, and "
+                          "these scenarios in full as get_scenarios with their names gives it now, ask whether they approve these, and "
                           "pass on their answer as they wrote it.")
-        each = (call("GET", "/api/case-types/%s/scenarios" % quote(a["workflow"])) or {}).get("each") or []
+        each = (call("GET", "/api/case-types/%s/scenarios" % quote(a["workflow"]), query=BRIEF) or {}).get("each") or []
         digests = {e.get("name"): e.get("digest") for e in each if isinstance(e, dict)}
         unknown = [n for n in body["approve"] if n not in digests]
         if unknown:
             raise Refused("Nothing was approved: the workflow “%s” has no scenario called %s. Read its scenarios with "
                           "get_scenarios." % (a["workflow"], ", ".join("“%s”" % n for n in unknown)))
-        # the wording last shown, when it was: the installation then refuses one reworded since
+        # the wording last shown: the installation then refuses one reworded since
         shown = SHOWN_WORDING.get(a["workflow"], {})
-        seen = {n: shown.get(n) or digests[n] for n in body["approve"]}
+        unseen = [n for n in body["approve"] if not shown.get(n)]
+        if unseen:
+            raise Refused("Nothing was approved: %s was not read in full here, so the user cannot have seen it as it is worded "
+                          "now. Read it with get_scenarios (names), show it to the user, ask, and approve it then."
+                          % ", ".join("“%s”" % n for n in unseen))
+        seen = {n: shown[n] for n in body["approve"]}
         body["seen"] = {n: digest for n, digest in seen.items() if digest}
         body["userWords"] = words.strip()
     if body.get("withdraw"):

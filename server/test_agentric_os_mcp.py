@@ -228,9 +228,10 @@ class Scenarios(unittest.TestCase):
         self.assertEqual(said["run"], "1 of 2 scenarios did not come out as expected")
         self.assertIn("about $0.05", said["cost"])
         self.assertIn("stops at $2.00", said["cost"])
-        self.assertEqual(said["results"][0]["name"], "An order not found")
-        self.assertEqual(list(said["results"][0])[:5], ["name", "passed", "approved", "said", "differences"])
-        self.assertIn("steps", said["results"][0])
+        self.assertEqual([r["name"] for r in said["notAsExpected"]], ["An order not found"])
+        self.assertEqual(list(said["notAsExpected"][0])[:5], ["name", "passed", "approved", "said", "differences"])
+        self.assertNotIn("steps", said["notAsExpected"][0])
+        self.assertEqual(said["wentAsExpected"], {"count": 1, "approvedByAPerson": ["A paid order is thanked for"]})
         self.assertEqual(said["runBy"], "agent")
 
     def installation(self, answers, estimate=0.0, told=None, rights=None):
@@ -283,7 +284,7 @@ class Scenarios(unittest.TestCase):
     def test_a_run_still_going_says_how_far_it_got_and_how_to_follow_it(self):
         with mock.patch.object(server, "FOLLOW_SECONDS", 0), self.installation([dict(started(RUN), done=1)]):
             said = server.run_scenarios({"workflow": "orderThanks"})
-        self.assertIn("running: 1 of 2 scenarios done", said["run"])
+        self.assertIn("running: 1 of 2 scenarios done, 1 of them not as expected", said["run"])
         self.assertIn("get_scenario_run with id r1", said["run"])
         self.assertIn("stop_scenario_run", said["run"])
 
@@ -312,7 +313,7 @@ class Scenarios(unittest.TestCase):
         self.assertEqual(self.posted, ["/api/changes/c1/scenarios/run"])
         self.assertFalse(said["passed"])
         self.assertTrue(said["run"].startswith("did not pass: Thank a customer"))
-        self.assertEqual(said["workflows"][0]["results"][0]["name"], "An order not found")
+        self.assertEqual(said["workflows"][0]["notAsExpected"][0]["name"], "An order not found")
         criteria = " ".join(said["criteria"])
         self.assertIn("from Test run to Live", criteria)
         self.assertIn("(s7) waiting beside is run with it", criteria)
@@ -433,6 +434,38 @@ class Scenarios(unittest.TestCase):
             self.assertFalse(server.get_scenario_run({"id": "r1"})["passed"])
         self.assertEqual(called.call_args.args, ("GET", "/api/scenario-runs/r1"))
 
+    def test_a_large_run_is_said_shortly_whatever_the_installation_sends(self):
+        out = [{"operation": "files.compose", "arguments": {"figures": {"f%d" % n: "a figure" for n in range(500)}}}]
+        results = [{"name": "Number %d" % n, "approved": n % 2 == 0, "passed": n != 3, "ends": "done", "said": "It ended",
+                    "differences": [] if n != 3 else ["Expected done but it waits"], "cost": 0, "actionsDone": out,
+                    "answers": out, "covers": ["w/s%d/way:x" % c for c in range(40)]} for n in range(116)]
+        run = dict(RUN, state="running", scenarios=116, done=115, results=results, doing="“Number 0” is being tried again")
+        with mock.patch.object(server, "call", return_value=run):
+            said = server.get_scenario_run({"id": "r1"})
+        self.assertLess(len(json.dumps(said)), 6000)
+        self.assertEqual(said["doingNow"], "“Number 0” is being tried again")
+        self.assertEqual(said["notAsExpected"][0]["differences"], ["Expected done but it waits"])
+        self.assertEqual(said["wentAsExpected"]["count"], 115)
+        self.assertNotIn("results", said)
+
+    def test_scenarios_are_given_in_full_only_by_name(self):
+        answer = {"workflow": "w", "state": "passed", "approved": 1, "scenarios": [{"name": "a", "world": {"x": 1}}, {"name": "b", "world": {}}],
+                  "each": [{"name": "a", "digest": "d-a", "about": "One", "tried": {"runId": "r1"}}, {"name": "b", "digest": "d-b"}]}
+        with mock.patch.dict(server.SHOWN_WORDING, clear=True), mock.patch.object(server, "call", return_value=answer) as called:
+            said = server.get_scenarios({"workflow": "w"})
+            self.assertEqual(called.call_args.kwargs, {"query": {"brief": "true"}})
+            self.assertNotIn("scenarios", said)
+            self.assertEqual(said["each"][0], {"name": "a", "about": "One"})
+            self.assertIn("names", said["inFull"])
+            self.assertEqual(server.SHOWN_WORDING["w"], {}, "a name is not the wording")
+            said = server.get_scenarios({"workflow": "w", "names": ["a", "c"]})
+            self.assertEqual(called.call_args.kwargs, {"query": {"brief": "true", "name": ["a", "c"]}})
+            self.assertEqual(said["scenarios"], [{"name": "a", "world": {"x": 1}}])
+            self.assertEqual(said["each"][0]["tried"], {"runId": "r1"})
+            self.assertIn("“c”", said["notThere"])
+            self.assertTrue(said["approved"].startswith("1 of 2"))
+            self.assertEqual(server.SHOWN_WORDING["w"], {"a": "d-a"})
+
     def test_one_scenario_of_a_run_is_read_whole_on_its_own(self):
         whole = {"name": "An order not found", "passed": False, "differences": ["Expected done but it went to a person"],
                  "steps": [{"kind": "step", "step": "Look"}], "actionsDone": [], "reads": [], "cost": 0}
@@ -442,6 +475,9 @@ class Scenarios(unittest.TestCase):
         self.assertEqual(called.call_args.kwargs, {"query": {"name": "An order not found"}})
         self.assertEqual(list(said)[:3], ["name", "passed", "differences"])
         self.assertEqual(said["steps"], [{"kind": "step", "step": "Look"}])
+        with mock.patch.object(server, "call", return_value=whole) as called:
+            server.get_scenario_result({"id": "r1", "name": "x", "brief": True})
+        self.assertEqual(called.call_args.kwargs, {"query": {"name": "x", "brief": "true"}})
 
     def test_following_a_run_never_waits_longer_than_it_follows(self):
         timeouts = []
@@ -502,15 +538,22 @@ class Scenarios(unittest.TestCase):
 
         def call(method, path, body=None, query=None):
             if method == "GET":
-                return {"workflow": "w", "each": [{"name": n, "digest": d} for n, d in wording.items()]}
+                return {"workflow": "w", "scenarios": [{"name": n} for n in wording],
+                        "each": [{"name": n, "digest": d} for n, d in wording.items()]}
             return {"a": {"by": "Ann"}}
         asked = {"workflow": "w", "approve": ["a"], "userWords": " Yes, I approve “a” "}
         with mock.patch.dict(server.SHOWN_WORDING, clear=True), mock.patch.object(server, "call", side_effect=call) as called:
+            for before in ({}, {"names": ["b"]}):
+                server.get_scenarios(dict({"workflow": "w"}, **before))
+                with self.assertRaises(server.Refused) as refused:
+                    server.approve_scenarios(asked)
+                self.assertIn("“a” was not read in full here", str(refused.exception))
+            server.get_scenarios({"workflow": "w", "names": ["a"]})
             server.approve_scenarios(asked)
             self.assertEqual(called.call_args.args, ("POST", "/api/case-types/w/scenarios/approval",
                                                      {"approve": ["a"], "seen": {"a": "d-a"},
                                                       "userWords": "Yes, I approve “a”"}))
-            server.get_scenarios({"workflow": "w"})
+            server.get_scenarios({"workflow": "w", "names": ["a"]})
             wording["a"] = "d-a-reworded"
             server.approve_scenarios(asked)
             self.assertEqual(called.call_args.args[2]["seen"], {"a": "d-a"}, "the wording shown, not the one since")
@@ -540,6 +583,7 @@ class Scenarios(unittest.TestCase):
         def refusal(answer, asked):
             refused_with = server.Refused("this access may not approve scenarios", 403, answer)
             with mock.patch.dict(os.environ, {"AGENTRIC_OS_URL": "https://ops.example.com/", "AGENTRIC_OS_TOKEN": "aos_test"}), \
+                    mock.patch.dict(server.SHOWN_WORDING, {"w": {"a": "d-a"}}), \
                     self.installation([refused_with], rights=rights, told={"each": [{"name": "a", "digest": "d-a"}]}):
                 with self.assertRaises(server.Refused) as refused:
                     server.approve_scenarios(dict({"workflow": "w", "userWords": "Yes, approve a"}, **asked))
