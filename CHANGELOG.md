@@ -5,6 +5,10 @@ does adds a line under Unreleased in the same commit (see AGENTS.md).
 
 ## Unreleased
 
+## 0.4.6 — 2026-12-22
+
+In step with platform 0.4.6.
+
 - A run of many scenarios can be followed. `get_scenario_run` (and `run_scenarios`) says how far the run is, what it is doing now, when it began and ended, why each scenario that did not go as expected did not (`notAsExpected`), and only the names of those that did (`wentAsExpected`); until now everything that would have gone out in every scenario came along, so that the answer about a large workflow never arrived. `get_scenario_result` takes `brief`: what the agents said and what would have gone out, without the steps. **Needs:** an installation that gives runs in short; an earlier one still sends all of it to the plugin, which passes on only what is said here.
 - `get_scenarios` says of each scenario what it is about, whether it is approved and how it went, and gives in full only those named in `names`. `approve_scenarios` therefore refuses a scenario that was not read in full here first.
 
