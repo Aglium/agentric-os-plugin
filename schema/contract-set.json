@@ -125,10 +125,10 @@
         {"key": "<event type>", "does": "gives an ordinary example; with no example, or a source the stand-in does not name, the event is unchecked"},
         {"key": "<event type>.long-text", "does": "gives the first example again with a long text of several lines and signs in place of each text people write (text, message, subject, comment, note, description...): one that arrives cut is unchecked, one that arrives changed fails"},
         {"key": "<event type>.values", "does": "names the details of the event no example says the value of: unchecked"},
-        {"key": "<event type>.without-details", "does": "gives the first example of the event again and again, each time without one part of what the system says in it; what the event is known by or is of its kind by is not left out"}
+        {"key": "<event type>.without-details", "does": "gives the first example of the event again and again, each time without one part of what the system says in it; what the event is known by or is of its kind by is not left out. A part the source's alwaysSent names is the author's word: an event lost without it passes, and the report says what it rests on (restsOn)"}
       ],
       "expect": {"arrives": "gives"},
-      "passes": "Exactly the events the example gives arrive, each with eventId, type, subjectType, subjectId, occurredAt, every detail the description promises of its kinds and values, and the values the example says; the system is told it was received. Without a part of what the system says the event still arrives: where it does not, or not whole, it fails and names the detail when another ordinary example shows that the system leaves it out, passes when an example with leftOut lacks it, and is otherwise unchecked and named, since nothing says whether the system always gives it. A pushed source no route hands events of over fails without a stand-in too."
+      "passes": "Exactly the events the example gives arrive, each with eventId, type, subjectType, subjectId, occurredAt, every detail the description promises of its kinds and values, and the values the example says; the system is told it was received. Without a part of what the system says the event still arrives: where it does not, or not whole, it fails and names the detail, since an event the system sends so would be lost with nobody told; it passes when an example with leftOut lacks the part (left out openly), and when the source's alwaysSent says the system always sends it (on the author's word, said in restsOn). It is unchecked only where it could not be tried: what the system sends is not JSON, or it was not seen what makes another event of a connection that passes each on once. A pushed source no route hands events of over fails without a stand-in too."
     },
     {
       "key": "eventsAllArrive",
@@ -243,7 +243,8 @@
         "words": "the words that came back",
         "wrong": ["the keys of the clean-words rule broken, or what else is wrong, in words"],
         "toDo": "what to do, when it did not pass, in words for whoever edits the connection, naming no code",
-        "toDoInRoutes": "the same for whoever writes the routes, naming the refusal to throw or the exchange property to use, when there is one"
+        "toDoInRoutes": "the same for whoever writes the routes, naming the refusal to throw or the exchange property to use, when there is one",
+   "restsOn": ["what a passed result rests on besides what was tried: the connection's author's word (alwaysSent) and where it is known from"]
       }
     ]
   }

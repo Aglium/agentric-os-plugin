@@ -95,6 +95,20 @@ def left_said(report):
 
 class Asked(unittest.TestCase):
 
+    def test_the_word_that_the_system_always_sends_a_detail_names_one_an_example_has_and_where_it_is_known_from(self):
+        given, _ = build_batch.with_batches(SCHEMA, stand_in(HANDS_OUT))
+        given["events"]["desk-chat"]["alwaysSent"] = {"updates[].name": "the system's guide, page Updates: every update names who wrote"}
+        report = build_connection.check(SCHEMA, CHAT, routes(), given)
+        self.assertEqual(report.problems, [])
+        given["events"]["desk-chat"]["alwaysSent"] = {"updates[].nick": "the guide", "updates[].text": " "}
+        said = json.dumps(build_connection.check(SCHEMA, CHAT, routes(), given).problems)
+        self.assertIn("updates[].nick", said)
+        self.assertIn("no ordinary example has it", said)
+        self.assertIn("such as updates[].at, updates[].chat, updates[].id, updates[].kind, updates[].name, updates[].text", said)
+        self.assertIn("say where it is known from", said)
+        written = build_connection.files(CHAT, routes(), given)["stand-in.yaml"]
+        self.assertIn("      updates[].nick: the guide", written)
+
     def test_the_batch_is_written_once_it_is_said_how_the_system_hands_events_out(self):
         whole, written = build_batch.with_batches(SCHEMA, stand_in(HANDS_OUT))
         batch = whole["events"]["desk-chat"]["batch"]

@@ -189,6 +189,11 @@
               "minItems": 1,
               "description": "What comes the same way and is no ordinary event: another kind of message, an edit, a receipt. Each is either passed on (gives) or left out on purpose, as the description says to people (leftOut).",
               "items": {"$ref": "#/$defs/given"}
+            },
+            "alwaysSent": {
+              "type": "object",
+              "description": "What the system always sends with these events, each with where that is known from. The check gives every event again without each part of what the system says; one that is then lost fails, as an event the system may send so would be lost in silence, unless the part is named here. Named as the check names it (result[].message.from.name), one that no ordinary example has is refused. The report says that what passed rests on this word.",
+              "additionalProperties": {"type": "string", "description": "Where it is known from, never empty: the page of the system's documentation that says so, or how it was checked"}
             }
           }
         }

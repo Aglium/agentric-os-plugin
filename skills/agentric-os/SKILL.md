@@ -427,7 +427,10 @@ installation is reached (then the installation checks again when a draft is prop
   asked, read in its documentation from which place it gives events and how many at once, and say only that,
   `batch: {from: {query: offset, first: "${41+n}", forgets: true}, limit: {query: limit, most: 100}}` (`first` when it
   gives the event at that place too, `after` when only later ones); the rest is written. Never describe it kinder than it
-  is, and never guess: `left` says what is missing. In the routes hand over every event of the answer, oldest first, with
+  is, and never guess: `left` says what is missing. The installation's check also gives each event again without each
+  part of what the system says, and an event then lost fails: let it through with nothing there. Only where the
+  documentation says the system always sends a part, say so with the page under `alwaysSent` of the source
+  (`items[].customer.email: "<page>: email is required"`, named as the check names it); never to get a check green. In the routes hand over every event of the answer, oldest first, with
   `nextCursor` exactly after the last of them. A system that does not let the connection in (a wrong or withdrawn key) is
   refused with `Refusal$NotLetIn` in words that send the person to the connection's settings: the caller is told the
   settings need fixing, never "refused" or "try again later". `propose_connection` sends the stand-in with the draft;

@@ -172,12 +172,46 @@ def _check_events_given(description, stand_in, settings, report):
         signature = source["called"].get("signature") if isinstance(source.get("called"), dict) else None
         if isinstance(signature, dict) and signature.get("secret") not in settings:
             report.problem(at + ".called.signature", "is made with the setting “%s”, which the description does not list" % signature.get("secret"))
+        _check_always_sent(at, source, report)
         left_out = sources[name].get("leavesOut") or {}
         for i, example in enumerate(source.get("unsupported") or []):
             key = example.get("leftOut") if isinstance(example, dict) else None
             if key and key not in left_out:
                 report.problem("%s.unsupported[%d]" % (at, i), "is left out as “%s”, which the description does not name under leavesOut of "
                                                                "this source: say it there, in words for the people who choose the events" % key)
+
+
+def _check_always_sent(at, source, report):
+    """What the stand-in says the system always sends: a part an ordinary example has, named as the check names it
+    (items[].customer.email), with where that is known from. The installation's check takes the author's word for it."""
+    always = source.get("alwaysSent")
+    if not isinstance(always, dict):
+        return
+    said = set()
+    for example in source.get("ordinary") or []:
+        if isinstance(example, dict):
+            body = (example.get("request") if "request" in example else example.get("answer")) or {}
+            _parts(body.get("body") if isinstance(body, dict) else None, "", said)
+    for key, where in always.items():
+        if key not in said:
+            near = sorted(one for one in said if one.startswith(key.rsplit(".", 1)[0] + ".") and one != key)[:6]
+            report.problem("%s.alwaysSent[%s]" % (at, key), "no ordinary example has it, so there is nothing to say it of; name it as the "
+                                                            "check names it" + (", such as " + ", ".join(near) if near else ""))
+        if not isinstance(where, str) or not where.strip():
+            report.problem("%s.alwaysSent[%s]" % (at, key), "say where it is known from: the page of the system's documentation that "
+                                                            "says so, or how it was checked")
+
+
+def _parts(value, at, said):
+    """Each part of what the system says, as the check names it: names joined by dots, a list as []."""
+    if at:
+        said.add(at)
+    if isinstance(value, dict):
+        for key, inner in value.items():
+            _parts(inner, (at + "." if at else "") + key, said)
+    elif isinstance(value, list):
+        for inner in value:
+            _parts(inner, at + "[]", said)
 
 
 def _events_in_set(source, given, situations):
