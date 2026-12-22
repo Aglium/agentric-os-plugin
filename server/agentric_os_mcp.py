@@ -2256,7 +2256,7 @@ def data_said(w):
             if line.get(k):
                 one[k] = line[k]
         confirmed = line.get("confirmed")
-        one["confirmed"] = ("by %s" % (confirmed.get("name") or confirmed.get("by"))) if isinstance(confirmed, dict) else \
+        one["confirmed"] = ("by %s" % (confirmed.get("by") or "a person")) if isinstance(confirmed, dict) else \
             "no: a person confirms it in the Control Center"
         if line.get("moved"):
             one["movedToAnotherSource"] = line["moved"]

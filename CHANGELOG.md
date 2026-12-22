@@ -5,6 +5,7 @@ does adds a line under Unreleased in the same commit (see AGENTS.md).
 
 ## Unreleased
 
+- `get_data` says who confirmed a line, where it gave the line's own name.
 - `get_data` says of a required value what of it is lost on its way to a step (`lostOnTheWay`) or why that is not known (`notKnownWhetherWhole`), and of a line that its value now comes from another source than the one confirmed (`movedToAnotherSource`), so that a person confirms it again. The skill says what to do about each. **Needs:** an installation of platform 0.4.5; with an earlier one nothing is said of these.
 - The schema it carries says that a connection's check also gives an event without each of its details and different events of one moment. Nothing more is written into `stand-in.yaml` for it.
 

@@ -82,7 +82,7 @@ RULES = [{"rule": "notLost", "name": "No request is lost", "verdict": "holds"},
 
 VIEW = {"workflow": "sendParcel", "workflowName": "Send a parcel", "ready": False, "at": "2026-12-20T10:00:00Z",
         "said": "1 line is broken", "mayConfirm": False, "total": 2, "broken": 1, "holds": 1,
-        "lines": [dict(NOTE, verdict="holds", digest="d1", confirmed={"name": "Ann", "by": "ann"}),
+        "lines": [dict(NOTE, verdict="holds", digest="d1", confirmed={"name": "Delivery note", "by": "Ann"}),
                   dict(WEIGHT, verdict="broken", digest="d2", confirmed=None, answerSaid="required",
                        why="the case went on without “weight”, with 1 in its place",
                        shown=[{"name": "weight", "stepName": "Look at the parcel", "verdict": "broken", "said": "went on",
