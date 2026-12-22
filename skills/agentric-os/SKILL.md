@@ -260,6 +260,11 @@ that matter, before it goes live. So every new workflow and every change of one 
      to (`goesTo`). A line may be broken by how the workflow is drawn, with no scenario to show. After the installation
      was upgraded, run a workflow's scenarios as it is live once before you change it: until then nobody can tell
      whether a line was broken before.
+   - **A value has to come whole, and from the source confirmed.** `lostOnTheWay` says that a required value reaches a step
+     cut: pass it on whole, never tune a length until the check is quiet. `notKnownWhetherWhole` says why that could not
+     be compared (it is told in other words, or only a part is taken): tell the owner, it is no fault by itself.
+     `movedToAnotherSource` says that a confirmed line's value now comes from elsewhere: show the owner the old and the new
+     source; a person confirms the line again, and until then the change is held.
    - **Five rules every case keeps** come with the platform; nobody writes or confirms them. Each run of the scenarios
      judges them: no request is lost, at most one answer to a request, the answer goes to whoever asked, “done” is said
      only after confirmation, and nothing goes out without the approval it needs. Beside each scenario that ends as

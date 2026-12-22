@@ -137,6 +137,19 @@ class Shown(unittest.TestCase):
         self.assertIn("drawn", said["shownBy"])
         self.assertIn("choose a way", said["goesTo"])
 
+    def test_a_line_whose_value_comes_from_another_source_is_to_be_confirmed_again(self):
+        moved = "“note” comes from “Look at the box”, not from “Look at the parcel”"
+        said = server.data_said(dict(VIEW, lines=[dict(NOTE, moved=moved, confirmed=None)]))["lines"][0]
+        self.assertEqual(said["movedToAnotherSource"], moved)
+        self.assertIn("confirms it again", said["confirmed"])
+
+    def test_a_value_that_comes_cut_or_is_not_compared_says_so_also_where_the_line_holds(self):
+        one = {"name": "note", "stepName": "Look at the parcel", "verdict": "holds", "checkable": True}
+        said = server.data_said(dict(VIEW, lines=[dict(NOTE, shown=[dict(one, lost="only its beginning gets there"),
+                                                                    dict(one, notCompared="it is told in other words")])]))["lines"][0]
+        self.assertEqual(said["values"][0]["lostOnTheWay"], "only its beginning gets there")
+        self.assertEqual(said["values"][1]["notKnownWhetherWhole"], "it is told in other words")
+
     def test_a_run_says_once_what_it_could_not_follow_and_is_not_called_ready(self):
         unseen = [{"line": "Weight of the parcel", "step": "sendParcel/look", "value": "mass", "said": "it cannot be checked"}]
         run = server.scenario_run({"state": "done", "passed": True, "scenarios": 2, "results": [

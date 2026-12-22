@@ -2217,6 +2217,10 @@ def value_said(s):
         one["shownBy"] = "how the workflow is drawn, not a run"
     if s.get("inPlace"):
         one["inItsPlace"] = s["inPlace"]
+    if s.get("lost"):
+        one["lostOnTheWay"] = s["lost"]
+    if s.get("notCompared"):
+        one["notKnownWhetherWhole"] = s["notCompared"]
     if not_checkable(s):
         one["verdict"] = CANNOT_BE_CHECKED
         if "usedValues" in s:
@@ -2254,11 +2258,14 @@ def data_said(w):
         confirmed = line.get("confirmed")
         one["confirmed"] = ("by %s" % (confirmed.get("name") or confirmed.get("by"))) if isinstance(confirmed, dict) else \
             "no: a person confirms it in the Control Center"
+        if line.get("moved"):
+            one["movedToAnotherSource"] = line["moved"]
+            one["confirmed"] = "no longer: its value comes from another source than the one confirmed, so a person confirms it again"
         if not_checkable(line):
             one["toDo"] = ("correct the line (check_data, propose_data): name the value as the workflow uses it "
                            "(theWorkflowUses), or take it out; one more scenario does not help")
         shown = [s for s in line.get("shown") or [] if isinstance(s, dict)
-                 and (s.get("verdict") != "holds" or s.get("inPlace") or s.get("givenTo"))]
+                 and (s.get("verdict") != "holds" or any(s.get(k) for k in ("inPlace", "givenTo", "lost", "notCompared")))]
         if shown:
             one["values"] = [value_said(s) for s in shown]
         lines.append(one)

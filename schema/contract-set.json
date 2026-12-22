@@ -124,10 +124,11 @@
       "standIn": [
         {"key": "<event type>", "does": "gives an ordinary example; with no example, or a source the stand-in does not name, the event is unchecked"},
         {"key": "<event type>.long-text", "does": "gives the first example again with a long text of several lines and signs in place of each text people write (text, message, subject, comment, note, description...): one that arrives cut is unchecked, one that arrives changed fails"},
-        {"key": "<event type>.values", "does": "names the details of the event no example says the value of: unchecked"}
+        {"key": "<event type>.values", "does": "names the details of the event no example says the value of: unchecked"},
+        {"key": "<event type>.without-details", "does": "gives the first example of the event again and again, each time without one part of what the system says in it; what the event is known by or is of its kind by is not left out"}
       ],
       "expect": {"arrives": "gives"},
-      "passes": "Exactly the events the example gives arrive, each with eventId, type, subjectType, subjectId, occurredAt, every detail the description promises of its kinds and values, and the values the example says; the system is told it was received. A pushed source no route hands events of over fails without a stand-in too."
+      "passes": "Exactly the events the example gives arrive, each with eventId, type, subjectType, subjectId, occurredAt, every detail the description promises of its kinds and values, and the values the example says; the system is told it was received. Without a part of what the system says the event still arrives: where it does not, or not whole, it fails and names the detail when another ordinary example shows that the system leaves it out, passes when an example with leftOut lacks it, and is otherwise unchecked and named, since nothing says whether the system always gives it. A pushed source no route hands events of over fails without a stand-in too."
     },
     {
       "key": "eventsAllArrive",
@@ -135,9 +136,9 @@
       "said": "Many events at once all arrive",
       "of": "every source",
       "needsStandIn": "the source's batch: an event with its number, and how the system hands events out; without it the source fails",
-      "standIn": [{"key": "batch", "does": "has one event from before when the connection first asks, then 6 more at once, handed out as batch says; the core's questions take at most 5 at a time, go on from the cursor they were given and end when nothing more comes"}, {"key": "not-said", "does": "the stand-in has no batch for the source: failed, with what to add"}],
+      "standIn": [{"key": "batch", "does": "has one event from before when the connection first asks, then 6 more at once, handed out as batch says; the core's questions take at most 5 at a time, go on from the cursor they were given and end when nothing more comes"}, {"key": "same-time", "does": "gives the 6 again, each two of them of one moment"}, {"key": "not-said", "does": "the stand-in has no batch for the source: failed, with what to add"}],
       "expect": {"arrives": "each of the 6, once, in the order they happened"},
-      "passes": "None is lost, none comes twice, and they come in order. Of one that is lost the report says whether the system gave it and it was not passed on, or was never asked for it because the connection had moved past it."
+      "passes": "None is lost, none comes twice, none has the eventId of another, and they come in order. Of one that is lost the report says whether the system gave it and it was not passed on, or was never asked for it because the connection had moved past it."
     },
     {
       "key": "goesOnAfterRestart",
@@ -177,10 +178,11 @@
       "needsStandIn": "two ordinary examples about one subject, and two about different subjects",
       "standIn": [
         {"key": "same-subject", "does": "compares the ids of ordinary examples about one subject"},
-        {"key": "two-subjects", "does": "compares the ids of ordinary examples about different subjects"}
+        {"key": "two-subjects", "does": "compares the ids of ordinary examples about different subjects"},
+        {"key": "same-time", "does": "gives two ordinary examples, and two events of batch, with the time of the first in both, found by the occurredAt the event arrives with; two that are then the same are no two events, and where the time is not found it is unchecked"}
       ],
       "expect": {"arrives": "different eventIds"},
-      "passes": "Different examples arrive with different eventIds."
+      "passes": "Different examples arrive with different eventIds, also when they happened at one moment."
     },
     {
       "key": "eventNotTaken",
