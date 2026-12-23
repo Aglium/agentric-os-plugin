@@ -174,14 +174,24 @@ def calculation_said(c, find=None):
     if c.get("restsOn"):
         said["restsOn"] = c["restsOn"]
     # what check_reach and propose_reach are given: the owner is shown the names
-    may = [r for r in c.get("mayBeNamed") or [] if isinstance(r, dict)]
-    wanted = [r for r in may if not find or find.lower() in ("%s %s" % (r.get("name"), r.get("key"))).lower()]
-    if may and (find or not c.get("line")):
+    # (a number kept in an Excel model may be named as far as the installation goes; one an agent judges is no result)
+    own = {key for v in judged for key in v.get("lines") or []}
+    listed = [r for r in c.get("mayBeNamed") or [] if isinstance(r, dict)]
+    may = [r for r in listed if r.get("key") not in own]
+
+    def found(rows):
+        return [r for r in rows if not find or find.lower() in ("%s %s" % (r.get("name"), r.get("key"))).lower()]
+    wanted = found(may)
+    if listed and (find or not c.get("line")):
         said["toPropose"] = {"step": c.get("step"), "results": {r["key"]: r.get("name") or r["key"] for r in wanted[:TO_NAME]}}
         if len(wanted) > TO_NAME:
-            said["toPropose"]["more"] = "%d more results: say part of a name in `find`" % (len(wanted) - TO_NAME)
+            said["toPropose"]["more"] = ("%d more are not shown, and these are only the first, not those that matter: ask the owner what the result "
+                                         "that matters to them is called, and look for it with part of that name in `find`" % (len(wanted) - TO_NAME))
         elif not wanted:
-            said["toPropose"]["more"] = "none of its %d results has “%s” in its name" % (len(may), find)
+            said["toPropose"]["more"] = ("none of the %d it could name has “%s” in its name" % (len(may), find) if find else
+                                         "nothing: all that a line could name here is what the agent itself judges")
+            if found(listed):
+                said["toPropose"]["more"] += "; %s: what the agent itself judges, not a result" % some([r.get("name") or r["key"] for r in found(listed)], 3)
     elif c.get("line"):
         said["toPropose"] = {"step": c.get("step"), "results": c["line"].get("results")}
     return said
@@ -270,5 +280,11 @@ def brief_of(w):
 
 def held_lines(w):
     """The lines a person confirmed that a draft does not keep to: what an installation holds the draft back for."""
-    return [c["line"] for c in (w or {}).get("calculations") or [] if isinstance(c, dict) and isinstance(c.get("line"), dict)
-            and c["line"].get("confirmed") and c["line"].get("verdict") in ("exceeded", "cannot tell")]
+    lines = [c.get("line") for c in (w or {}).get("calculations") or [] if isinstance(c, dict)] + list((w or {}).get("gone") or [])
+    return [x for x in lines if isinstance(x, dict) and x.get("confirmed") and x.get("verdict") in ("exceeded", "cannot tell", "gone")]
+
+
+def held_said(lines):
+    """What of the lines a person confirmed does not hold, each with why, and the ways out where agents move a result too far."""
+    said = "; ".join("“%s”: %s" % (x.get("name"), x.get("why")) for x in lines[:5]) + ("; and %d more" % (len(lines) - 5) if len(lines) > 5 else "")
+    return said + "." + (" %s." % WAYS_OUT if any(x.get("verdict") == "exceeded" for x in lines) else "")

@@ -163,6 +163,8 @@ class ConnectionPrograms(unittest.TestCase):
                 return {"id": "c1", "kind": "connection", "target": "ops", "status": "APPLIED"}
             if path.endswith("/obligations"):
                 return {"changeId": "c1", "workflows": []}
+            if path.endswith("/reach"):
+                return {"workflows": []}
             self.assertEqual(path, "/api/connectors/ops/program")
             return program
         with mock.patch.object(server, "call", side_effect=call):

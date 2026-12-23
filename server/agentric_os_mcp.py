@@ -20,6 +20,7 @@ proposes runs until it is applied.
 """
 
 import base64
+import concurrent.futures
 import io
 import ipaddress
 import json
@@ -1140,7 +1141,8 @@ def get_change(a):
       "scenarios nobody approved goes live with a warning that nothing checked it: tell the user (`tellTheUser`). "
       "Before applying, it reads what the workflows the draft changes are obliged to have checked: while situations "
       "that hold a change back are not checked, or questions about how a workflow is drawn are open, nothing is applied "
-      "and they are listed; offer the user scenarios for the situations and a change of the drawing for the questions, "
+      "and they are listed; where the draft lets agents move a result further than a person confirmed, that is said first, and "
+      "agreeing to what is not checked does not settle it; offer the user scenarios for the situations and a change of the drawing for the questions, "
       "and pass `uncheckedAgreed` only once the user, having seen them, still wants it live; whether it is then applied is "
       "the installation's to say.",
       {"id": S, "askAgain": B,
@@ -1150,11 +1152,16 @@ def get_change(a):
                                       "not pass, in their words; kept in history")},
       ["id"], read_only=False, destructive=True)
 def apply_change(a):
-    workflows, unchecked, open_ones = draft_obligations(a["id"])
-    if open_ones and not a.get("uncheckedAgreed"):
-        return {"applied": "not applied: " + unchecked + " Tell the user, and apply it with uncheckedAgreed: true only "
-                           "if they still want it live once they saw what is not checked and the questions open.",
-                "obligations": [obligations_said(w) for w in workflows if holding_count(w)]}
+    if a.get("uncheckedAgreed"):
+        workflows, unchecked, open_ones = draft_obligations(a["id"])
+    else:
+        # each may take a while on a large workflow, so both are asked for at once
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as beside:
+            reach = beside.submit(reach_of_draft, a["id"])
+            workflows, unchecked, open_ones = draft_obligations(a["id"])
+            moved, unread = reach.result()
+        if open_ones:
+            return not_applied(workflows, unchecked, moved, unread)
     body = {"askAgain": bool(a.get("askAgain"))}
     if a.get("despite") is not None:
         if not str(a["despite"]).strip():
@@ -1201,6 +1208,39 @@ def apply_change(a):
         except Refused:
             pass
     return applied
+
+
+def reach_of_draft(change_id):
+    """How far a draft lets agents move what its workflows work out: (the workflows, None), or ([], why it could not be read)."""
+    try:
+        return read_reach({"changeId": change_id}) or [], None
+    except Refused as refused:
+        return [], str(refused)
+
+
+def not_applied(workflows, unchecked, moved, unread):
+    """Why a draft with something not checked was not applied. What a person confirmed about how far agents may move a result and
+    the draft does not keep to comes first: agreeing to what is not checked does not settle it."""
+    agree = ("Tell the user, and apply it with uncheckedAgreed: true only if they still want it live once they saw what is not checked "
+             "and the questions open.")
+    held = [line for w in moved for line in reach_said.held_lines(w)]
+    if held:
+        said = ("how far agents may move a result, as a person confirmed it, does not hold on this draft: %s The user agreeing to what is not checked "
+                "(uncheckedAgreed) does not settle this, so do not ask them for that yet: show them this first, and change the draft as they "
+                "choose. Also open: %s" % (reach_said.held_said(held), unchecked))
+        answer = {"applied": "not applied: " + said}
+    else:
+        answer = {"applied": "not applied: %s %s" % (unchecked, agree)}
+        brief = [b for b in map(reach_said.brief_of, moved) if b and b.get("ready") is False]
+        if brief:
+            answer["howFarAgentsMoveResults"] = brief
+            answer["applied"] += (" How far agents may move a result is not ready either (howFarAgentsMoveResults): say so too, as that "
+                                  "agreement does not settle it.")
+        if unread:
+            answer["applied"] += (" Whether it keeps to how far agents may move a result could not be read, so it may be held back for that "
+                                  "all the same: %s" % unread)
+    answer["obligations"] = [obligations_said(w) for w in workflows if holding_count(w)]
+    return answer
 
 
 def who_holds(right, names=None):
@@ -2553,8 +2593,8 @@ def get_reach(a):
         lead = {"workflows": said} if said else {"said": "The draft changes nothing about how far agents may move what a workflow works out."}
         held = [x for w in workflows for x in reach_said.held_lines(w)]
         if held:
-            lead = dict({"held": "Not ready to go live: %s." % ("; ".join("“%s”: %s" % (x.get("name"), x.get("why")) for x in held[:5])
-                                                               + ("; and %d more" % (len(held) - 5) if len(held) > 5 else ""))}, **lead)
+            # the ways out are said with the workflow
+            lead = dict({"held": "Not ready to go live: %s" % reach_said.held_said([dict(x, verdict=None) for x in held])}, **lead)
     else:
         lead = said[0]
     if isinstance(lead, dict):

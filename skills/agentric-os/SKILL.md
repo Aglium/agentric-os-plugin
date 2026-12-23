@@ -270,7 +270,8 @@ that matter, before it goes live. So every new workflow and every change of one 
      calculation is not ready until three things are so, however many scenarios passed: the owner named the results that
      matter and how far agents may move them, a person confirmed it, and it holds (`get_reach`: `ready`). Ask in plain
      words, showing what `get_reach` with `step` and `results` says of those results now: "All that the agent judges can move
-     the price by 12%, from 88 to 112. How far may it?" **Never make the number up**, never take the present figure for it,
+     the price by 12%, from 88 to 112. How far may it?" `toPropose` lists only the first few names a line could take: ask the owner
+     what the result that matters is called and look for it with `find`, never pick one from the list yourself. **Never make the number up**, never take the present figure for it,
      and never offer one for them to nod at. Then `check_reach` and `propose_reach`; the owner confirms the line in the Control
      Center, on the workflow's checks. **You never confirm it, not even on their word**: the installation refuses every
      access token. Say with the figures what they rest on (`restsOn`: the calculation's one example), and where a mistake in
@@ -356,7 +357,8 @@ that matter, before it goes live. So every new workflow and every change of one 
    checked is left not checked (`apply_change`). `propose_workflow`, `propose_solution` and `propose_change` say how
    many situations are still not checked (`notReady`), and `apply_change` applies nothing while some are: show the
    user the list and offer to write scenarios for them; only if they still want it live, having seen them, pass
-   `uncheckedAgreed: true`. Whether it is then applied is the installation's to say: with approved scenarios that
+   `uncheckedAgreed: true`. Where the answer says first that how far agents may move a result does not hold, that agreement
+   does not settle it: show the user the result and the ways out, and ask for nothing else until it holds. Whether it is then applied is the installation's to say: with approved scenarios that
    passed, it holds such a change back itself. Apart from that, the program you run in (Claude Code, for example) may
    ask the user to allow the call of the tool, or not let it through: that is the program's own permission, not a refusal
    of the installation. Say which of the two it was; the user allows the call in that program, not in the Control

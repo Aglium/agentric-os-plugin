@@ -7,6 +7,7 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -141,6 +142,27 @@ class Reading(unittest.TestCase):
             for wrong in ({"workflow": "crate", "results": ["total"]}, {"changeId": "c1", "step": STEP, "results": ["total"]}, {}):
                 self.assertRaises(server.Refused, server.get_reach, wrong)
 
+    def test_what_the_agent_judges_is_not_offered_as_a_result(self):
+        rates = [{"key": "rate%d" % i, "name": "Growth %d" % i, "type": "share"} for i in range(20)]
+        results = [{"key": "low", "name": "Low end", "type": "money"}, {"key": "high", "name": "High end", "type": "money"}]
+        model = price(line=None, verdict="undecided", ready=False, results=[], mayBeNamed=rates + results,
+                      judged=[markup(name="Growth", lines=[r["key"] for r in rates])])
+        self.assertEqual({"step": STEP, "results": {"low": "Low end", "high": "High end"}}, reach_said.calculation_said(model)["toPropose"])
+        found = reach_said.calculation_said(model, "growth")["toPropose"]
+        self.assertEqual({}, found["results"])
+        self.assertIn("none of the 2", found["more"])
+        self.assertIn("what the agent itself judges, not a result", found["more"])
+        # nothing but the agent's own is left to name: that is said, not kept quiet
+        self.assertIn("all that a line could name here is what the agent itself judges",
+                      reach_said.calculation_said(dict(model, mayBeNamed=rates))["toPropose"]["more"])
+
+    def test_more_names_than_shown_sends_to_the_owner(self):
+        names = [{"key": "r%d" % i, "name": "Result %d" % i, "type": "money"} for i in range(30)]
+        said = reach_said.calculation_said(price(line=None, mayBeNamed=names))["toPropose"]
+        self.assertEqual(12, len(said["results"]))
+        for words in ("18 more are not shown", "ask the owner what the result that matters to them is called", "`find`"):
+            self.assertIn(words, said["more"])
+
     def test_the_answer_stays_short_however_large_the_workflow(self):
         many = [markup(name="Rate %d" % i, lines=["r%d_%d" % (i, n) for n in range(40)], unlimited=i > 50) for i in range(80)]
         names = [{"key": "result%d" % i, "name": "Result %d" % i, "type": "money"} for i in range(400)]
@@ -159,7 +181,7 @@ class Reading(unittest.TestCase):
             self.assertIn("74 more kinds of value", said["calculations"][1]["judgedToo"])
             self.assertIn("for 29 of them the case does not stop outside", said["calculations"][1]["judgedToo"])
             self.assertIn("and 84 more, 84 of them open", said["choicesNotChecked"][-1])
-            self.assertIn("388 more results", said["calculations"][1]["toPropose"]["more"])
+            self.assertIn("388 more are not shown", said["calculations"][1]["toPropose"]["more"])
             one = server.get_reach({"workflow": "crate", "step": "crateQuote/p7", "find": "result 39"})
             self.assertEqual(["Step 7"], [c["at"] for c in one["calculations"]])
             self.assertEqual("Result 39", one["calculations"][0]["toPropose"]["results"]["result39"])
@@ -286,6 +308,63 @@ class Held(unittest.TestCase):
         self.assertTrue(said["canBeApplied"].startswith("not yet"))
         self.assertIn("further than a person confirmed", said["reachHeld"])
         self.assertIn("by 45%", json.dumps(said["howFarAgentsMoveResults"]))
+
+    OPEN = {"workflow": "crate", "workflowName": "Quote crates", "counts": {"open": 7, "holding": 7}, "obligations": [], "questions": []}
+
+    def applying(self, there, open_ones=(OPEN,), **more):
+        def call(method, path, body=None, query=None, timeout=None):
+            if path.endswith("/obligations"):
+                return {"workflows": list(open_ones)}
+            if path.endswith("/apply"):
+                there.sent.append(path)
+                return {"id": "c1", "kind": "rules", "status": "APPLIED"}
+            return there(method, path, body, query, timeout)
+        with mock.patch.object(server, "call", side_effect=call):
+            return server.apply_change(dict({"id": "c1"}, **more))
+
+    def test_applying_says_first_that_a_result_is_moved_too_far(self):
+        there = Installation(draft=workflow(exceeded()))
+        said = self.applying(there)["applied"]
+        self.assertEqual([], there.sent)
+        self.assertTrue(said.startswith("not applied: how far agents may move a result"), said)
+        self.assertLess(said.index("“Price of the crate”: by 45%"), said.index("7 of the 7 situations"))
+        for words in ("by a rule", "a real stop", "does not settle this", "do not ask them for that yet"):
+            self.assertIn(words, said)
+        self.assertNotIn("apply it with uncheckedAgreed", said)
+
+    def test_applying_says_so_of_a_confirmed_line_whose_step_is_gone(self):
+        gone = dict(copy.deepcopy(CONFIRMED), verdict="gone", why="the step it is about works out no calculation any more")
+        said = self.applying(Installation(draft=workflow(ready=False, gone=[gone])))["applied"]
+        self.assertIn("works out no calculation any more", said)
+        self.assertNotIn("The ways out", said, "nothing is moved too far there")
+
+    def test_applying_goes_on_as_before_where_it_holds_or_cannot_be_told(self):
+        for there in (Installation(draft=workflow(price())), Installation(), Installation(knows=False)):
+            said = self.applying(there)
+            self.assertTrue(said["applied"].startswith("not applied: Not ready to go live: 7 of the 7"))
+            self.assertIn("apply it with uncheckedAgreed: true only if", said["applied"])
+            self.assertEqual(["applied", "obligations"], list(said))
+
+    def test_applying_does_not_promise_that_agreeing_is_enough(self):
+        waiting = price(ready=False, why="how far agents may move it waits for a person to confirm it", line=dict(LINE, confirmed=None, verdict="holds"))
+        self.assertIn("does not settle it", self.applying(Installation(draft=workflow(waiting)))["applied"])
+        unread = Installation(refuses={("GET", "/api/changes/c1/reach"): server.Refused("The installation did not answer within 60 seconds.")})
+        said = self.applying(unread)["applied"]
+        self.assertIn("could not be read", said)
+        self.assertIn("did not answer", said)
+
+    def test_both_are_asked_for_at_once_and_only_until_the_user_agreed(self):
+        both = threading.Barrier(2, timeout=5)
+
+        def call(method, path, body=None, query=None, timeout=None):
+            both.wait()
+            return {"workflows": [self.OPEN] if path.endswith("/obligations") else [workflow(exceeded())]}
+        with mock.patch.object(server, "call", side_effect=call), mock.patch.object(server, "who_holds", return_value="Ann"):
+            self.assertIn("does not hold", server.apply_change({"id": "c1"})["applied"])
+        there = Installation(draft=workflow(exceeded()))
+        self.applying(there, uncheckedAgreed=True)
+        self.assertEqual(["/api/changes/c1/apply"], there.sent, "the installation says itself what it refuses it for")
+        self.assertFalse([asked for asked in there.asked if asked[1].endswith("/reach")])
 
     def test_a_refusal_names_the_line_and_the_ways_out(self):
         refused = server.Refused("Not accepted", 422, {"held": True, "whoMayOverride": ["Ann"], "heldBy": [
