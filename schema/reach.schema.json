@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aglium.com/agentric-os-schema/reach.schema.json",
+  "title": "How far agents may move what a workflow works out (reach/<workflow>.yaml of a solution)",
+  "description": "For each calculation that works with values an agent judges, in the owner's words: which of its results matter, and how far all those values together may move any of them. The platform works out how far they can from the drawing and by the calculation itself, starting from the calculation's own example: it runs no case and asks no model. A value is held by bounds only where one outside of them does not come to the calculation; a remark on the way holds nothing. The lines are kept with the workflow and go through drafts and history with it. An AI agent may propose them; only a person confirms them, on the screen. A confirmed line that does not hold on what a change would make live holds the change back, whether or not the workflow has approved scenarios. Lines shipped in a solution or a configuration archive arrive confirmed.",
+  "type": "object",
+  "required": ["reach"],
+  "additionalProperties": false,
+  "properties": {
+    "reach": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/$defs/line"},
+      "description": "The lines, each told apart by its name; a step is in one line only"
+    }
+  },
+  "$defs": {
+    "line": {
+      "type": "object",
+      "required": ["name", "step", "results"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"type": "string", "pattern": "\\S", "description": "What the owner calls what comes out, such as: Price of the job. People are shown it"},
+        "step": {"type": "string", "pattern": "^[^/\\s]+/[^/\\s]+$", "description": "The step that works it out (the block calculate), as <workflow>/<step>: by the id of the process, of the workflow itself or of one it runs"},
+        "results": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "\\S"}, "description": "The keys of the lines the calculation works out that matter, such as total. The tolerance holds for each of them"},
+        "within": {
+          "type": "object",
+          "additionalProperties": false,
+          "anyOf": [{"required": ["share"]}, {"required": ["amount"]}],
+          "not": {"required": ["share", "amount"]},
+          "properties": {
+            "share": {"type": "number", "minimum": 0, "description": "The most a result may move from what the example works out, as a part of it: 0.1 is 10%"},
+            "amount": {"type": "number", "minimum": 0, "description": "The same as a number in the result's own unit, such as 500"}
+          },
+          "description": "How far all the values agents judge may together move any of the results, up or down: one of share and amount. Left out: nobody has decided yet"
+        }
+      }
+    }
+  }
+}

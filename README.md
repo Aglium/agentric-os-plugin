@@ -150,6 +150,16 @@ A line that names a value the workflow does not use, or one the check cannot fol
 with why and with the names the workflow does use; the agent corrects it with you and does not call the workflow ready
 until then. For each value it also says what stood in its place and which steps it goes to.
 
+**How far the AI may move a number is yours to say.** Where an agent judges a value a calculation works with (an estimate, a
+rate it proposes), the agent of this plugin shows how far all such judgements together can move the result, each kind of value
+with its bounds and whether the case really stops outside of them, where a mistake in what is only read costs most, and which
+choices of an agent nothing checks (`get_reach`, live or on a draft). It asks you which results matter and how far they may
+move, and proposes that as a draft (`check_reach`, `propose_reach`, or `write_reach` into a solution). It never makes the
+number up and never confirms it: only a person does, in the Control Center. A confirmed line holds back a change that lets
+agents move the result further; the ways out are a rule, narrower bounds with a real stop, or a person, not a wider tolerance.
+When a calculation is given numbers by an agent and nobody said whether it judges or reads them, the plugin says that they are
+taken as read and asks. An installation of an earlier version cannot tell any of this, and the plugin says so.
+
 **Putting a change back is a draft too.** `revert_change` writes a draft that would put back what was there before an
 applied change; nothing is put back until that draft is applied, and the agent says so (`nextStep`), never that the
 change was undone. When the same thing was changed again since, the installation refuses and says by whom and when; the

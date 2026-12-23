@@ -1,7 +1,7 @@
 {
   "name": "agentric-os-schema",
   "version": "0.1.0",
-  "description": "What an Agentric OS installation is configured with, described once for the core, the plugin and anybody building a configuration: the blocks workflows are made of, the format of a solution, a calculation, a workflow's scenarios, the owner's answers about its data and a connection's description, the contract a connection's routes keep and the situations it is checked in against a stand-in of its system, and what the connections' program carries.",
+  "description": "What an Agentric OS installation is configured with, described once for the core, the plugin and anybody building a configuration: the blocks workflows are made of, the format of a solution, a calculation, a workflow's scenarios, the owner's answers about its data and about how far agents may move what it works out, and a connection's description, the contract a connection's routes keep and the situations it is checked in against a stand-in of its system, and what the connections' program carries.",
   "files": {
     "blocks.json": "The blocks a workflow is built from: the BPMN element each lives on, its fields, how it can end",
     "workflow.json": "What a workflow may contain: elements, how fields are written, variables, value names, expression helpers, what the work is worth",
@@ -9,6 +9,7 @@
     "calculation.schema.json": "JSON Schema of a calculation file",
     "scenarios.schema.json": "JSON Schema of a workflow's scenarios: the situations it is tried on, what the systems, agents and people answer in each, and what the case has to come to",
     "data.schema.json": "JSON Schema of what the owner says about a workflow's data: which values it cannot do without, which may be replaced and by what, which do not matter",
+    "reach.schema.json": "JSON Schema of how far the values agents judge may move what a workflow's calculations work out, as the owner says it",
     "obligations.json": "What a workflow is obliged to have checked by its scenarios: the kinds of obligation, the form of their ids, what goes through each, and which hold a change back",
     "questions.json": "What is read in a workflow's drawing without running it: the kinds of finding, which refuse publishing, which are questions that hold a change back until the drawing changes or a person says they are as intended, and which are only shown",
     "rules.json": "A table of rules (DMN): how it is read, which cells the engine reads, and a policy that judges commands",

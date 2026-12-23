@@ -27,6 +27,7 @@ import re
 from xml.sax.saxutils import escape, quoteattr
 
 import drawing
+import judged_values
 import missing_values
 import unanswered
 
@@ -173,6 +174,7 @@ def _check_silences(schema, plan, by_id, known, report):
     meant = {(step["id"], one["from"], one["value"], drawing.as_written(one["with"])): one["why"]
              for step in by_id.values() for one in step.get("meantToReplace") or []}
     say_silences(plan["key"], model, world, meant, known, report, lambda step: "steps[%s]" % step.id if step else "plan")
+    judged_values.say(schema, plan["key"], world, known.get("reach") or (), report, lambda step: "steps[%s]" % step.id)
 
 
 def say_silences(key, model, world, meant, known, report, where):

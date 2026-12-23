@@ -7,6 +7,7 @@ once and by a name people know, a line of words (type text) given by the step wi
 where there are columns, every line of a calculation worked out by an Excel model at its cell. Formulas themselves are
 worked out by the installation (try_calculation), not here.
 """
+import judged_values
 import schema_check
 import yaml_out
 from build_workflow import Report
@@ -22,6 +23,9 @@ def check(schema, calculation):
         report.problem("calculation", "has to be the calculation as an object: {name, columns, lines}")
         return report
     for where, what in schema_check.problems(schema.file("calculation.schema.json"), calculation):
+        if where.endswith("].judged") and "not something this can have" in what:
+            what = ("is not taken by this installation, which is of an earlier version and cannot tell how far an agent's judgement moves a "
+                    "result: leave judged out until the installation is up to date, and tell the user that nothing holds it there")
         report.problem(where or "calculation", what)
     if report.problems:
         return report
@@ -73,10 +77,21 @@ def check(schema, calculation):
                 report.problem(at, "%s is neither given by the step nor worked out by a formula" % called)
             if line.get("assumption"):
                 report.problem(at, "%s is an assumption, which only a calculation worked out by an Excel model has" % called)
+        if line.get("judged") and (not line.get("given") or line.get("type") == "text"):
+            report.problem(at, "%s is %s, so nobody judges it as a number: say judged of the numbers the calculation is given" % (
+                called, "words" if line.get("type") == "text" else "worked out"))
         if line.get("given") and line.get("type") != "text" and line.get("example") is None and line.get("examples") is None:
-            report.warn(at, "%s is given by the step but has no example to try the calculation with" % called)
+            report.warn(at, "%s is given by the step but has no example to try the calculation with%s" % (
+                called, "; without an example of every line it is given, nobody can tell how far a judged one moves the result"
+                if judged_values.judged(line) else ""))
     if not workbook and not worked:
         report.problem("lines", "No line is worked out: give at least one line a formula")
+    unsaid = [line for line in calculation["lines"] if line.get("given") and line.get("type") != "text" and judged_values.undecided(line)]
+    if unsaid and judged_values.can_be_told(schema):
+        report.leave("lines", "Nothing says whether whoever gives %s judges %s or reads %s somewhere: what an agent gives of them will be "
+                              "taken as read, and held against nothing" % ((judged_values.names(unsaid),) + (("it",) * 2 if len(unsaid) == 1 else ("them",) * 2)),
+                     "if an agent gives any of them, ask the user which it judges, such as an estimate or a rate it proposes: mark those "
+                     "judged: true, and those it reads judged: false")
     return report
 
 

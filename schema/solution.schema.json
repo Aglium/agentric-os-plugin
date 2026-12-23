@@ -81,6 +81,7 @@
         "processKey": {"type": "string", "description": "The id of the process in that file"},
         "scenarios": {"type": "string", "description": "Its scenarios (scenarios.schema.json), such as scenarios/order-paid.yaml: the situations it is tried on before a change of it goes live. They arrive approved. A tenant's own version of a workflow (tenantId) carries none: scenarios are kept only for the workflow every tenant shares"},
         "data": {"type": "string", "description": "What the owner says about its data (data.schema.json), such as data/order-paid.yaml: which values it cannot do without, which may be replaced and by what. The lines arrive confirmed. A tenant's own version of a workflow (tenantId) carries none"},
+        "reach": {"type": "string", "description": "How far agents may move what its calculations work out (reach.schema.json), such as reach/order-paid.yaml. The lines arrive confirmed. A tenant's own version of a workflow (tenantId) carries none"},
         "startOn": {"type": "array", "items": {"type": "string"}, "description": "The types of event that open a case of it"},
         "startWhen": {"type": "string", "description": "An expression an event must also meet, such as ${event.status == 'PAID'}"},
         "policy": {"type": "string", "description": "The table of rules that judges its commands: which go out, which wait for a person, which are refused"},

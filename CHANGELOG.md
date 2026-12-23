@@ -5,6 +5,12 @@ does adds a line under Unreleased in the same commit (see AGENTS.md).
 
 ## Unreleased
 
+- How far AI agents can move what a calculation works out can be read, live and on a draft (`get_reach`): ready or not and why, all judgements together, each kind of judged value with its bounds and whether the case stops outside of them, where a mistake in reading costs most, what is taken as read, and the choices of an agent nothing checks. The answer stays short however large the workflow is. Drafts, `get_obligations` and a run of the scenarios say it in short too.
+- The results that matter and how far agents may move them are checked, written into a solution and proposed as a draft (`check_reach`, `write_reach`, `propose_reach`; `propose_solution` sends a solution's `reach` file). The plugin never confirms them: only a person does, in the Control Center. A draft that loosens or takes away what a person confirmed says so first.
+- A change held back because it lets agents move a result further than was confirmed says which result and the ways out: a rule, narrower bounds with a real stop, or a person.
+- `check_calculation`, `check_workflow_plan` and `check_solution` list the numbers an agent gives a calculation that nobody said are judged or read, so that the user is asked. A line of a calculation may say `judged`.
+- **Needs:** an installation whose schema has `reach.schema.json` (the core's and the schema's Unreleased); with an earlier one the plugin says plainly that it cannot tell. The schema carried is synced.
+
 ## 0.4.6 — 2026-12-22
 
 In step with platform 0.4.6.

@@ -14,6 +14,7 @@ is made of the same few general parts, and you change them through the `agentric
 | Rules | Tables (DMN) workflows ask; a workflow's policy table decides which actions need a person's approval | `list_rules`, `get_rules` |
 | Texts | A shared library; a workflow names the texts it writes from | `list_texts`, `get_text` |
 | Calculations | Numbers worked out by formulas line by line, or by the business's own Excel model, never by AI; a step works one out, and a person may check its values first | `list_calculations`, `get_calculation`, `try_calculation`, `try_calculation_on_past_cases` (before proposing a change of one); one written line by line is checked with `check_calculation` and written into a solution with `write_calculation`; an Excel model the business already has is not written again: `read_calculation_workbook` proposes its lines (costs money), then `propose_change` with `workbookPath`; a case's lines with `explain_value` |
+| How far agents move a result | Where an agent judges a number a calculation works with (an estimate, a rate it proposes): how far all it judges can move the results, how far the owner agreed they may, and whether that holds | `get_reach`, `check_reach`, `propose_reach`, `write_reach` |
 | Agents | AI profiles: instructions, the reads they may use, the actions they may propose, whether they give values with quotes and how that went | `list_agents`, `get_agent_claims` |
 | Connections | Connected systems with their events and operations | `list_connections` |
 | Knowledge | Places where the business keeps what it knows | `list_knowledge`, `search_knowledge` |
@@ -265,6 +266,25 @@ that matter, before it goes live. So every new workflow and every change of one 
      be compared (it is told in other words, or only a part is taken): tell the owner, it is no fault by itself.
      `movedToAnotherSource` says that a confirmed line's value now comes from elsewhere: show the owner the old and the new
      source; a person confirms the line again, and until then the change is held.
+   - **How far an agent may move a calculated result is the owner's number.** A workflow whose agent judges values for a
+     calculation is not ready until three things are so, however many scenarios passed: the owner named the results that
+     matter and how far agents may move them, a person confirmed it, and it holds (`get_reach`: `ready`). Ask in plain
+     words, showing what `get_reach` with `step` and `results` says of those results now: "All that the agent judges can move
+     the price by 12%, from 88 to 112. How far may it?" **Never make the number up**, never take the present figure for it,
+     and never offer one for them to nod at. Then `check_reach` and `propose_reach`; the owner confirms the line in the Control
+     Center, on the workflow's checks. **You never confirm it, not even on their word**: the installation refuses every
+     access token. Say with the figures what they rest on (`restsOn`: the calculation's one example), and where a mistake in
+     what is only read costs most.
+     When it does not hold (more than agreed, without limit, or not to be told), there are three ways out: a rule works the value out
+     instead of the agent; narrower bounds with a real stop, where a value outside does not go on into the calculation (a
+     remark is not a stop: `caseStopsOutside`); or a person looks at the value first. Offer these, and change the
+     workflow as the owner chooses. **Never on your own idea** raise the tolerance, take a line away, take the mark `judged` off a
+     value or call it read, or have the change applied anyway: each only makes the check quiet. If the owner asks for a wider
+     tolerance themself, propose it and say what it lets through (`changesWhatWasConfirmed`).
+     Numbers under `takenAsRead` nobody said are judged or read: ask which the agent judges, and mark those in the calculation.
+     A choice an agent makes itself (which method, which of several) is under `choicesNotChecked`: tell the owner in so many
+     words that nothing checks how wrong it may come out. `cannotTell` means an installation of an earlier version: say
+     that it cannot tell and holds nothing, not that all is well.
    - **Five rules every case keeps** come with the platform; nobody writes or confirms them. Each run of the scenarios
      judges them: no request is lost, at most one answer to a request, the answer goes to whoever asked, “done” is said
      only after confirmation, and nothing goes out without the approval it needs. Beside each scenario that ends as
@@ -503,7 +523,15 @@ installation is reached (then the installation checks again when a draft is prop
 - **A calculation** written line by line: its lines as data shaped like calculation.schema.json; `check_calculation`
   until `canBeProposed`, then `write_calculation` into the solution's folder, or `propose_change` kind calculation. A line of
   words (a company's name, a country, a ticker) is `type: text`: given by the step, one value, never a check or an
-  assumption; a workflow reads it back as words.
+  assumption; a workflow reads it back as words. A given number an agent judges, not reads, is marked `judged: true`
+  (in an Excel model, a number the business keeps in it is `assumption: true`), one it reads `judged: false`. Whatever is not
+  marked is taken as read, and how far it moves the result is held against nothing: `left` lists such numbers. Ask the user which are
+  judgements; do not decide it from the name.
+- **How far agents may move a result**: `{reach: [{name, step, results, within}]}`, one line for a step that works out a
+  calculation; `within` is `{share: 0.1}` for 10% or `{amount: 500}`, only as the owner said it, and left out until they do.
+  `check_reach`, then `write_reach` into the solution's folder (reach/<workflow key>.json, named under the workflow's entry as
+  `reach`) or `propose_reach` with every line that is to stay. Installed from a folder, a solution brings its lines
+  confirmed: never install one whose numbers the owner has not named.
 - **A workflow's scenarios**: from the acceptance criteria the user confirmed (the working cycle), as data shaped like
   scenarios.schema.json (`schema` with `file: scenarios.schema.json`): `{scenarios: [{name, about, situation, world,
   expect}]}`, each with a name of its own and at least one thing under `expect`. Operations are named
@@ -522,7 +550,7 @@ installation is reached (then the installation checks again when a draft is prop
 - **A table of rules**: a plan of inputs (what each column looks at), outputs and rows; `check_rules` until `canBeProposed`,
   then `write_rules` into the solution's folder or `propose_rules`. A workflow's policy is such a table (`policy:
   true`) answering `verdict` (AUTO, NEEDS_APPROVAL or DENY) with a row for every command the workflow can send.
-- **A solution**: its folder holds solution.yaml, workflows/, rules/ (DMN), texts/, calculations/, scenarios/. Write the workflows with
+- **A solution**: its folder holds solution.yaml, workflows/, rules/ (DMN), texts/, calculations/, scenarios/, data/, reach/. Write the workflows with
   `write_workflow`, their scenarios with `write_scenarios`, its rules with `write_rules`, then `check_solution` (it never says the solution is ready: pass on everything under `left`) and `write_solution` (what each workflow is obliged to have checked is worked out only once the solution is proposed: then `get_obligations` with each workflow's draft), and `propose_solution` to send
   it all as drafts, in the order they are to be applied. New workflows start in Test run (`shadow: true`); one the
   installation has keeps Test run or Live as it is. What the installation has exactly so already gets no draft and is
@@ -541,6 +569,9 @@ Fix every problem a check gives; do not work around one. A problem names where i
 - Approving scenarios is refused to an access token without the right to approve them: pass on the link in the answer,
   where a person approves in the Control Center. With the right, approve only on the person's explicit word for those
   scenarios, quoted. Taking an approval back is refused to every access token.
+- Confirming how far agents may move a result, or a line about the data, is refused to every access token, whatever the person
+  told you: they confirm it in the Control Center. A change that lets agents move a result further than was confirmed is
+  held back; change the workflow, not the line.
 - Marking a situation as one only a live run can show, or a question about how a workflow is drawn as intended, is
   refused to an access token: a person with the right does it in the Control Center, saying why.
 - Applying a draft whose approved scenarios did not pass is refused, and applying it anyway (`despite`) is refused to

@@ -118,6 +118,20 @@
       "reads": "A row of the approval rules that names an action no step and no agent of the workflow may take.",
       "effect": "shown",
       "said": "Row 3 of the approval rules “When people approve” judges “Refund a payment”, which nothing in this workflow does."
+    },
+    {
+      "kind": "reachNotNamed",
+      "detail": "the key of the calculation",
+      "reads": "A step that works a calculation out with values an agent judges (a line marked judged, or an assumption of a workbook), at whatever step of the case the agent gives them, where nobody has said how far they may move what comes out (reach.schema.json). Not asked where a person is shown every such value before it is worked with. It is gone once a person confirmed a line for the step.",
+      "effect": "held",
+      "said": "“Work out the price” works with 3 values an agent judges, and nobody has said how far they may move what comes out."
+    },
+    {
+      "kind": "choiceNotChecked",
+      "detail": "what the names the agent gives have in common, such as itemName of itemName1, itemName2",
+      "reads": "A step where an agent names which things a calculation counts: what it names decides which figures are looked up and worked with. No bounds of numbers hold such a choice, so it is said as not checked, never taken for checked. A person answers it with a reason.",
+      "effect": "held",
+      "said": "At “Find similar jobs” an agent chooses what is counted (job name, 5 of them), and how far another choice would move what comes out is not checked."
     }
   ],
   "intended": "A person who may make changes live despite scenarios says a question is as intended, and why: POST /api/case-types/{key}/questions/intended, with several questions and one reason at once if they like. The history keeps it as its own kind of change. An access token is refused. A question about values quietly replaced (quietlyReplaced) is answered for exactly the values named, with what replaces each: some may be as intended while the rest stay open, and a value added later or replaced by something else is asked about again. A question marked as intended is counted apart, never as answered by a scenario; a question that is gone loses its mark.",

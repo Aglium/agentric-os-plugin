@@ -12,9 +12,11 @@ import xml.etree.ElementTree as ElementTree
 
 import schema_check
 import build_data
+import build_reach
 import build_scenarios
 import build_workflow
 import drawing
+import judged_values
 import yaml_out
 from build_workflow import Report, runs_again
 
@@ -133,6 +135,9 @@ def check(schema, folder, solution, known=None):
         report.problem("solution", "has to be the solution as an object, shaped like solution.yaml")
         return report
     for where, what in schema_check.problems(schema.file("solution.schema.json"), solution):
+        if where.endswith("].reach") and "not something this can have" in what:
+            what = ("is not taken by this installation, which is of an earlier version and cannot tell how far agents move a result: leave "
+                    "reach out of solution.yaml until the installation is up to date, and tell the user that nothing holds it there")
         report.problem(where or "solution", what)
     if report.problems:
         return report
@@ -224,6 +229,9 @@ def check(schema, folder, solution, known=None):
                                   "kept only for the workflow every tenant shares")
         elif case_type.get("data"):
             check_data_file(schema, report, folder, case_type)
+        if case_type.get("reach") and case_type.get("tenantId"):
+            report.problem(where, "is a tenant's own version of a workflow, which carries no lines about how far agents may move its "
+                                  "results: they are kept only for the workflow every tenant shares")
         if not case_type.get("startOn") and not case_type.get("schedule") and case_type["key"] not in run_by_others:
             report.warn(where, "starts on no event and at no time, and no workflow of the solution runs it: nothing will "
                                "open a case of it")
@@ -266,17 +274,39 @@ def check(schema, folder, solution, known=None):
             for connection in named.get("connector", []):
                 if connection not in connections:
                     report.problem(where, "a step calls the connection “%s”, which is not there" % connection)
-        _check_silences(path, case_type, world, known, report)
+        _check_silences(schema, folder, path, case_type, world, known, report)
     return report
 
 
-def _check_silences(path, case_type, world, known, report):
+def _check_silences(schema, folder, path, case_type, world, known, report):
     """What a workflow of the solution would do without a word, as build_workflow says it of a plan, read from its file."""
     with open(path, encoding="utf-8-sig") as f:
         xml = f.read()
     model = drawing.Model(xml)
     build_workflow.say_silences(case_type["processKey"], model, world.beside(case_type["processKey"], model), drawing.meant_in(xml),
                                 known, report, lambda step: "caseTypes[%s]%s" % (case_type["key"], ".steps[%s]" % step.id if step else ""))
+    beside, named = world.beside(case_type["processKey"], model), set()
+    if case_type.get("reach") and not case_type.get("tenantId"):
+        named = check_reach_file(schema, report, folder, case_type, reach_steps(case_type["processKey"], model, beside))
+    if not case_type.get("tenantId"):
+        judged_values.say(schema, case_type["processKey"], beside, named, report,
+                          lambda step: "caseTypes[%s].steps[%s]" % (case_type["key"], step.id))
+
+
+def reach_steps(process, model, world):
+    """The steps that work out a calculation in a workflow and in those it runs, as far as they are known here."""
+    found, seen, todo = {}, set(), [(process, model)]
+    while todo:
+        key, one = todo.pop()
+        if one is None or key in seen:
+            continue
+        seen.add(key)
+        found.update(judged_values.calculating_steps(one, world))
+        tables = [t for e in one.elements.values() if e.block == "decide" for t in drawing.rules_of(e)]
+        for element in one.elements.values():
+            if element.kind == "callActivity":
+                todo += [(world.workflows.get(called, called), world.process(called)) for called in world.called(element, tables)]
+    return found
 
 
 def what_is_left(solution, connections=None):
@@ -322,6 +352,12 @@ def what_is_left(solution, connections=None):
             leave(named, "Nobody has said what is right when a value it works from is missing: every such value is undecided",
                   "after a run of its scenarios, get_data lists the values it depends on: propose lines about them with the "
                   "owner (check_data, write_data or propose_data), and have the owner confirm them on the screen")
+        if c.get("reach") and not c.get("tenantId"):
+            leave(named, "What its reach file says is proposed, not confirmed: how far agents may move a result holds nothing until a "
+                         "person confirmed it, and how far they can move it now shows only once it is proposed",
+                  "once proposed, read get_reach with the draft's changeId, show the owner the figures and each line, and have them "
+                  "confirm it in the Control Center. Installed from the folder as a solution, the lines arrive confirmed, so whoever "
+                  "installs it answers for them: only once the owner has named each number")
         leave(named, "How the real systems answer and what the agents decide on real cases shows only in a live run",
               "apply it in Test run, where it records what it would do and sends nothing, and look at real cases with the person "
               "before it goes Live")
@@ -357,17 +393,17 @@ def read_scenarios(folder, name):
         return None, None
 
 
-def read_data(folder, name):
-    """A workflow's data file of a solution: (its lines, None) when it is JSON or the plain YAML the plugin reads, or
-    (None, what is wrong)."""
+def read_data(folder, name, what="data", tool="write_data"):
+    """A workflow's data file of a solution (or its reach file): (its lines, None) when it is JSON or the plain YAML the
+    plugin reads, or (None, what is wrong)."""
     path = os.path.join(os.path.abspath(os.path.expanduser(folder)), *str(name).split("/"))
     if not os.path.isfile(path):
-        return None, "names the data file %s, which is not in %s" % (name, folder)
+        return None, "names the %s file %s, which is not in %s" % (what, name, folder)
     try:
         with open(path, encoding="utf-8-sig") as f:
             text = f.read()
     except (OSError, UnicodeDecodeError) as error:
-        return None, "the data file %s cannot be read: %s" % (name, error)
+        return None, "the %s file %s cannot be read: %s" % (what, name, error)
     try:
         return json.loads(text), None
     except ValueError:
@@ -375,7 +411,7 @@ def read_data(folder, name):
     try:
         return yaml_out.read(text), None
     except ValueError as error:
-        return None, "the data file %s cannot be read here (%s): write it again with write_data" % (name, error)
+        return None, "the %s file %s cannot be read here (%s): write it again with %s" % (what, name, error, tool)
 
 
 def check_data_file(schema, report, folder, case_type):
@@ -393,6 +429,31 @@ def check_data_file(schema, report, folder, case_type):
     for l in found.left:
         if l["where"] != "data":
             report.leave("%s: %s" % (where, l["where"]), l["what"], l["toDo"])
+
+
+def read_reach(folder, name):
+    """A workflow's file about how far agents may move its results, read as read_data reads one."""
+    return read_data(folder, name, "reach", "write_reach")
+
+
+def check_reach_file(schema, report, folder, case_type, steps):
+    """The reach file a workflow of the solution names: there, and right. Gives the steps its lines are about."""
+    where = "caseTypes[%s].reach" % case_type["key"]
+    lines, wrong = read_reach(folder, case_type["reach"])
+    if wrong:
+        report.problem(where, wrong)
+        return set()
+    found = build_reach.check(schema, lines, case_type["processKey"], steps)
+    for p in found.problems:
+        report.problem("%s: %s" % (where, p["where"]), p["what"])
+    for w in found.warnings:
+        report.warn("%s: %s" % (where, w["where"]), w["what"])
+    for l in found.left:
+        if l["where"] != "reach":
+            report.leave("%s: %s" % (where, l["where"]), l["what"], l["toDo"])
+    said = build_reach.lines_of(lines)
+    said = said.get("reach") if isinstance(said, dict) else None
+    return {line["step"] for line in said or [] if isinstance(line, dict) and isinstance(line.get("step"), str)}
 
 
 def check_scenarios_file(schema, report, folder, case_type, known):

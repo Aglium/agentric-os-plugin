@@ -46,6 +46,7 @@
           "groups": {"type": "object", "additionalProperties": {"type": "string"}, "description": "A formula per group of columns"},
           "check": {"type": "boolean", "description": "true: its formula has to come to zero, such as assets - liabilities - equity"},
           "assumption": {"type": "boolean", "description": "With a workbook: true, a number the business keeps in the model for every case (a tax rate, a discount rate), not looked for in a case's documents; a case may change it, with a reason"},
+          "judged": {"type": "boolean", "description": "true, on a line that is given: whoever gives it judges it, such as an estimate or a rate they propose, and does not read it anywhere. An assumption of a workbook is judged without saying so. The installation works out how far such values given by an agent move the result (reach.schema.json); one an agent gives that is not marked is taken as read"},
           "tolerance": {"type": "number", "minimum": 0, "description": "How far from zero a check may be; 0.01 unless said"}
         }
       }

@@ -1268,6 +1268,13 @@ def held_by_said(held_by, change_id=None):
             todo.append("get_data with changeId %s says how each line stands: change the workflow so that the case does "
                         "what the line says, or, for a line reworded or taken away, a person confirms that in the Control "
                         "Center, on the workflow's data (no access token can)" % (change_id or "of the draft"))
+        moved = [str(n) for n in h.get("reach") or []]
+        if moved:
+            why.append("what a person confirmed about how far agents may move its results (%s), which the change lets them move further, "
+                       "leaves not to be told, or takes away or rewords without a person's confirmation" % reach_said.some(moved))
+            todo.append("get_reach with changeId %s says by how much and through which values. %s. For a line reworded or taken away, a "
+                        "person confirms that in the Control Center, on the workflow's checks (no access token can)"
+                        % (change_id or "of the draft", reach_said.WAYS_OUT))
         if why:
             parts.append("“%s” is held back by %s: %s" % (name, " and ".join(why), "; ".join(todo)))
         else:
@@ -2150,6 +2157,15 @@ def unchecked_said(workflows):
                     "write a scenario with the value missing. Where the result changes or something goes out without a word, change "
                     "the workflow so that it says what is missing, asks for it or hands the case over; a value not tried needs a "
                     "scenario that gives it.")
+    kinds = {str(q.get("id") or "") for w in open_ones for q in w.get("questions") or [] if isinstance(q, dict)
+             and q.get("effect") == "held" and q.get("state") == "open"}
+    if any("reachNotNamed" in k for k in kinds):
+        said.append("Where nobody has said how far agents may move a result, ask the owner which results matter and how far they may "
+                    "move (get_reach shows how far they can move now), propose the line with propose_reach, and a person confirms it in the "
+                    "Control Center: that answers it, a scenario does not.")
+    if any("choiceNotChecked" in k for k in kinds):
+        said.append("A choice an agent makes by itself is checked by nothing: say so to the owner. It is settled by a rule or a person "
+                    "making the choice, or by a person accepting it in the Control Center with the reason.")
     if questions:
         said.append("A question about how it is drawn is answered by changing the workflow so that it no longer arises "
                     "(offer the user the change), or by a person saying it is as intended and why: %s, in the Control "
@@ -2185,6 +2201,25 @@ def with_obligations(draft):
         draft["notShown"] = unsettled_said(workflows)
     if workflows:
         draft["obligations"] = [obligations_said(w) for w in workflows]
+    return with_reach(draft)
+
+
+def with_reach(draft):
+    """A draft with how far it lets agents move what its workflows work out, in short; what a person confirmed and it does not
+    keep to holds it back, so it is not said that it can be applied."""
+    try:
+        workflows = read_reach({"changeId": draft["id"]})
+    except Refused:
+        return draft
+    brief = [b for b in map(reach_said.brief_of, workflows or []) if b]
+    if not brief:
+        return draft
+    draft["howFarAgentsMoveResults"] = brief
+    if any(reach_said.held_lines(w) for w in workflows):
+        draft["reachHeld"] = ("It lets agents move a result further than a person confirmed, or that cannot be told: get_reach with changeId %s "
+                              "says by how much and through what. %s." % (draft["id"], reach_said.WAYS_OUT))
+        if str(draft.get("canBeApplied") or "").startswith(("yes", "not known")):
+            draft["canBeApplied"] = "not yet: what is said under reachHeld holds it back"
     return draft
 
 
@@ -2438,6 +2473,196 @@ def propose_data(a):
                                           "scenarios were run on what is live"))
 
 
+# --- how far agents may move what a workflow works out ----------------------------------------------------------
+
+def older_without_reach():
+    """Whether the installation is from before it could tell how far agents move a result: its schema has no word for it."""
+    try:
+        files = (call("GET", "/api/schema") or {}).get("files") or []
+    except Refused as refused:
+        return refused.status in (404, 405)
+    return "reach.schema.json" not in [f.get("name") or f.get("file") or f.get("path") if isinstance(f, dict) else f for f in files]
+
+
+def read_reach(a, query=None):
+    """How far agents may move the results of a workflow (a), or of the workflows a draft changes, as the installation gives
+    it; None when it is of a version that cannot tell."""
+    path = "/api/changes/%s/reach" % quote(a["changeId"]) if a.get("changeId") else "/api/case-types/%s/reach" % quote(a["workflow"])
+    try:
+        told = call("GET", path, query=query)
+    except Refused as refused:
+        # an older installation has no such address; one that has says so of a workflow or a draft it does not know
+        if refused.status in (404, 405) and older_without_reach():
+            return None
+        raise
+    return [w for w in (told or {}).get("workflows") or [] if isinstance(w, dict)] if a.get("changeId") else [told]
+
+
+def reach_named(plan):
+    """The steps of a workflow being built that a line about how far agents may move its results is there for already, as
+    {reach: steps}; nothing when there are none or it cannot be read."""
+    steps = plan.get("steps") if isinstance(plan, dict) else None
+    if not isinstance(steps, list) or not any(isinstance(s, dict) and s.get("block") == "calculate" for s in steps):
+        return {}
+    try:
+        key = next((w["key"] for w in call("GET", "/api/case-types") if not w.get("tenantId") and (w.get("processKey") or w.get("key")) == plan.get("key")), None)
+        live = read_reach({"workflow": key}) if key else None
+    except (Refused, KeyError, TypeError, AttributeError):
+        return {}
+    named = {c["step"] for w in live or [] for c in w.get("calculations") or [] if isinstance(c, dict) and c.get("line") and c.get("step")}
+    return {"reach": named} if named else {}
+
+
+def reach_brief(a):
+    """How that stands in short, beside an answer about something else; None when there is nothing to say or it cannot be read."""
+    if not a.get("changeId") and not a.get("workflow"):
+        return None
+    try:
+        return [b for b in map(reach_said.brief_of, read_reach(a) or []) if b] or None
+    except Refused:
+        return None
+
+
+@tool("get_reach",
+      "How far AI agents can move what a workflow's calculations work out: ready or not and why; for each calculation where an "
+      "agent judges a value (an estimate, a rate it proposes), the results the owner named and how far they agreed those may move, how far all "
+      "judgements together can move them now, each kind of judged value with its bounds and whether the case really stops outside "
+      "of them, where a mistake in what is only read costs most, what is taken as read because nobody said it is judged, and "
+      "the choices of an agent nothing checks. With `changeId`: the same on a draft, which is held back when it lets agents "
+      "move a result further than a person confirmed. The figures start from the calculation's one example. Before a line "
+      "is proposed, `step` and `results` show how far agents can move those results now, to put before the owner. Short however "
+      "large the workflow is: `step` gives one calculation, `find` looks for a result by its name. How far a result may "
+      "move is the owner's number: ask for it, never make it up. Nothing here confirms it: only a person does, on the screen.",
+      {"workflow": dict(S, description="workflow key, as it is live"), "changeId": S,
+       "step": dict(S, description="one calculation: its step as `toPropose` names it"),
+       "results": {"type": "array", "items": S, "description": "with `step`, live only: look at these results (their keys in "
+                                                               "`toPropose`) before any line names them"},
+       "find": dict(S, description="part of a name: which results of the calculations a line could name")})
+def get_reach(a):
+    if not a.get("changeId") and not a.get("workflow"):
+        raise Refused("Say which workflow (workflow), or which draft (changeId).")
+    results = [str(r) for r in a.get("results") or []]
+    if results and (a.get("changeId") or not a.get("step")):
+        raise Refused("Results are looked at before a line names them on what is live, one calculation at a time: give `workflow`, `step` "
+                      "and `results`. On a draft, propose the line and read the draft.")
+    workflows = read_reach(a, {"step": a["step"], "results": results} if results else None)
+    if workflows is None:
+        return {"cannotTell": reach_said.OLDER}
+    said = [reach_said.workflow_said(w, a.get("step"), a.get("find")) for w in workflows]
+    if a.get("changeId"):
+        lead = {"workflows": said} if said else {"said": "The draft changes nothing about how far agents may move what a workflow works out."}
+        held = [x for w in workflows for x in reach_said.held_lines(w)]
+        if held:
+            lead = dict({"held": "Not ready to go live: %s." % ("; ".join("“%s”: %s" % (x.get("name"), x.get("why")) for x in held[:5])
+                                                               + ("; and %d more" % (len(held) - 5) if len(held) > 5 else ""))}, **lead)
+    else:
+        lead = said[0]
+    if isinstance(lead, dict):
+        lead["confirming"] = reach_said.CONFIRMED_BY_PEOPLE
+    return lead
+
+
+REACH = {"type": "object", "description": "how far agents may move the workflow's results, shaped like reach.schema.json: {reach: "
+         "[{name: in the owner's words, step: <workflow>/<step> that works the calculation out, results: [keys of the results that "
+         "matter], within: how far all judgements may together move any of them, as the owner said it, {share: 0.1} for 10% of the "
+         "result or {amount: 500} in its own unit; left out while the owner has not said}]}; one line for a step"}
+REACH_FILE = dict(S, description="instead of `reach`: the path on this computer of a JSON file holding {reach: [...]}")
+
+
+def reach_given(a):
+    a = read_in(a, "reach", "reachFile", "the lines about how far agents may move the results")
+    if isinstance(a.get("reach"), list):
+        a = dict(a, reach={"reach": a["reach"]})
+    if not isinstance(a.get("reach"), dict):
+        raise Refused("Give the lines: in `reach`, or as the path of a JSON file holding them in `reachFile`.")
+    return a
+
+
+def reach_report(a):
+    """What is wrong with lines given and what is left, held against the workflow's drawing when the installation has it."""
+    process, steps = None, None
+    if a.get("workflow"):
+        try:
+            processes = {w["key"]: w.get("processKey") or w["key"] for w in call("GET", "/api/case-types")
+                         if w.get("key") and not w.get("tenantId")}
+        except Refused:
+            processes = {}
+        process = processes.get(a["workflow"])
+        model = read_here("workflow", a["workflow"]) if process else None
+        if model is not None:
+            steps = build_solution.reach_steps(process, model, drawing.World(workflows=processes, read=read_here))
+    return build_reach.check(SCHEMA, a["reach"], process, steps)
+
+
+@tool("check_reach",
+      "Check the lines about how far agents may move a workflow's results before they are written or proposed: against the "
+      "schema, each step in one line, the step one that works out a calculation and the results ones it works out, how far said as one thing "
+      "(a share or an amount), and what is left for the owner: a line with no tolerance yet. How far is the owner's number: ask "
+      "them, showing what get_reach says of these results now; never make one up, and never take the present figure for it.",
+      {"workflow": dict(S, description="the workflow's key, to check the steps and results named"), "reach": REACH, "reachFile": REACH_FILE})
+def check_reach(a):
+    if not judged_values.can_be_told(SCHEMA):
+        return {"cannotTell": reach_said.OLDER}
+    a = reach_given(a)
+    return schema_said(reach_report(a).answer(confirming=reach_said.CONFIRMED_BY_PEOPLE))
+
+
+@tool("write_reach",
+      "Write the lines about how far agents may move a workflow's results into a solution's folder as reach/<workflow key>.json, "
+      "once check_reach finds nothing that stops them. Gives what to put under the workflow's entry in solution.yaml (reach). "
+      "propose_solution proposes them as a draft, not confirmed; a solution installed from the folder brings them confirmed, so "
+      "never install one whose numbers the owner has not named.",
+      {"workflow": dict(S, description="the workflow's key"), "reach": REACH, "reachFile": REACH_FILE,
+       "folder": dict(S, description="the solution's folder on this computer")}, ["workflow", "folder"], read_only=False)
+def write_reach(a):
+    if not judged_values.can_be_told(SCHEMA):
+        return {"written": [], "cannotTell": reach_said.OLDER}
+    a = reach_given(a)
+    # the workflow in the folder may be another than the live one: check_solution holds the lines against the folder's
+    report = build_reach.check(SCHEMA, a["reach"])
+    if not re.match(r"^[A-Za-z][A-Za-z0-9_-]*$", str(a.get("workflow") or "")):
+        report.problem("workflow", "Say the workflow's key, such as orderPaid: the lines are kept under it")
+    if report.problems:
+        return schema_said(report.answer(written=[], said="Nothing was written: fix the problems first."))
+    name = "reach/%s.json" % a["workflow"]
+    written = write_files(a["folder"], {name: build_reach.reach_json(a["reach"])})
+    return schema_said(report.answer(written=written, forSolutionYaml={"caseTypes": [{"key": a["workflow"], "reach": name}]},
+                                     confirming=reach_said.CONFIRMED_BY_PEOPLE))
+
+
+@tool("propose_reach",
+      "Propose the lines about how far agents may move a workflow's results as a draft (kind workflow-reach), once check_reach finds "
+      "nothing that stops them. Give every line that is to stay: one left out is taken away. The draft is a proposal: a line holds "
+      "a change back only once a person confirmed it in the Control Center on the workflow's checks; no access token can confirm, not "
+      "even on the person's word. The answer says what of the lines a person confirmed it would loosen or take away "
+      "(`changesWhatWasConfirmed`): propose that only because the owner asked for it, never to get a change through that is held back.",
+      {"workflow": dict(S, description="the workflow's key"), "reach": REACH, "reachFile": REACH_FILE,
+       "note": dict(S, description="why, in words the person who applies it will read")}, ["workflow", "note"], read_only=False)
+def propose_reach(a):
+    a = reach_given(a)
+    live = read_reach({"workflow": a["workflow"]})
+    if live is None:
+        return {"proposed": False, "cannotTell": reach_said.OLDER}
+    report = reach_report(a)
+    if report.problems:
+        return schema_said(report.answer(said="Not proposed: fix the problems first."))
+    now = [c["line"] for c in live[0].get("calculations") or [] if isinstance(c.get("line"), dict)] + list(live[0].get("gone") or [])
+    changed = build_reach.loosened(now, a["reach"]["reach"])
+    draft = change(call("POST", "/api/changes", {"kind": "workflow-reach", "target": a["workflow"], "payload": a["reach"], "note": a["note"]}))
+    lead = {"proposed": True}
+    if changed:
+        lead["changesWhatWasConfirmed"] = ("This %s. That is the owner's decision: tell them so in these words. The draft is held until a "
+                                          "person confirms the new wording; discard it (discard_change) if they did not ask for it."
+                                          % "; ".join(changed))
+    dropped = [n for n in (str(x.get("name")) for x in now) if n not in {x["name"].strip() for x in a["reach"]["reach"]}]
+    if dropped:
+        lead["takesAway"] = "Lines there now and not given, so taken away: %s" % reach_said.some(dropped)
+    return schema_said(dict(lead, **report.answer(
+        draft=draft, confirming=reach_said.CONFIRMED_BY_PEOPLE,
+        next="get_reach with the draft's id says how far agents can move these results now and whether that is within what the lines say: "
+             "show the owner both. Applying the draft does not confirm it")))
+
+
 @tool("get_obligations",
       "What a workflow is obliged to have checked by its scenarios, as the installation works it out from what is "
       "published: every situation (each end, way, refusal, approval, row of its rules, agent's outcome, ...) with "
@@ -2463,6 +2688,9 @@ def get_obligations(a):
         brief = data_brief(a)
         if brief:
             lead["dataAndRules"] = brief
+        moved = reach_brief(a)
+        if moved:
+            lead["howFarAgentsMoveResults"] = moved
         lead.update({k: v for k, v in answer.items() if k not in ("workflows",) and k not in lead})
         return lead
     if not a.get("workflow"):
@@ -2478,6 +2706,9 @@ def get_obligations(a):
         brief = data_brief(a)
         if brief:
             lead["dataAndRules"] = brief
+        moved = reach_brief(a)
+        if moved:
+            lead["howFarAgentsMoveResults"] = moved
     return lead
 
 
@@ -2675,6 +2906,7 @@ def run_scenarios(a):
         if not running:
             covered, brief = coverage_after(a), data_brief(a)
             lead.update(after_run_said(covered, brief))
+            lead.update(reach_after_run(a))
         lead["workflows"] = runs
         if answer.get("said"):
             lead["said"] = answer["said"]
@@ -2700,7 +2932,15 @@ def run_scenarios(a):
         if run.get("state") != "running" and not a.get("tenantId"):
             covered, brief = coverage_after(a), data_brief(a)
             run.update(after_run_said(covered, brief))
+            run.update(reach_after_run(a))
     return run
+
+
+def reach_after_run(a):
+    """What a run that passed says nothing of: how far agents may move results, where that is not ready."""
+    moved = [b for b in reach_brief(a) or [] if b.get("ready") is False]
+    return {"scenariosDoNotShow": "How far agents may move a result is not ready, and no scenario shows or settles it: get_reach says "
+                                  "why and what to do", "howFarAgentsMoveResults": moved} if moved else {}
 
 
 def after_run_said(covered, brief):
@@ -2878,11 +3118,14 @@ import build_calculation  # noqa: E402
 import build_batch  # noqa: E402
 import build_connection  # noqa: E402
 import build_data  # noqa: E402
+import build_reach  # noqa: E402
 import build_rules  # noqa: E402
 import build_scenarios  # noqa: E402
 import build_solution  # noqa: E402
 import build_workflow  # noqa: E402
 import drawing  # noqa: E402
+import judged_values  # noqa: E402
+import reach_said  # noqa: E402
 import schema_files  # noqa: E402
 
 
@@ -2918,7 +3161,7 @@ def write_files(folder, written):
 @tool("schema",
       "What a configuration may say, as the installation runs it (or as this plugin carries it when no installation "
       "is reached): its version and its files. Give `file` to read one, such as blocks.json, workflow.json, "
-      "solution.schema.json, scenarios.schema.json, connector.schema.json, connector-contract.json, runner.json. Building tools use it "
+      "solution.schema.json, scenarios.schema.json, reach.schema.json, connector.schema.json, connector-contract.json, runner.json. Building tools use it "
       "themselves; read it to understand what can be built.",
       {"file": dict(S, description="a file the schema lists; left out: what the schema holds")})
 def schema(a):
@@ -3136,7 +3379,7 @@ def read_here(what, key):
 
 def named_here(known):
     """Which lists a check had to hold names against, without what it only looks things up in."""
-    return sorted(set(known) - {"world", "read", "takes"})
+    return sorted(set(known) - {"world", "read", "takes", "reach"})
 
 
 def known_here(solution=None, folder=None, connections=None):
@@ -3244,6 +3487,7 @@ def workflow_parts(a):
       dict(BUILDING_CONTEXT, plan=PLAN), ["plan"])
 def check_workflow_plan(a):
     known = known_here(a.get("solution"), a.get("folder"), a.get("connections"))
+    known.update(reach_named(a["plan"]))
     report = build_workflow.check(SCHEMA, a["plan"], known)
     more = {"checkedNames": named_here(known), "notSeenHere": build_workflow.NOT_SEEN_HERE}
     if not report.problems and known:
@@ -3268,6 +3512,7 @@ def check_workflow_plan(a):
       ["plan", "folder"], read_only=False)
 def write_workflow(a):
     known = known_here(a.get("solution"), a.get("folder"), a.get("connections"))
+    known.update(reach_named(a["plan"]))
     report = build_workflow.check(SCHEMA, a["plan"], known)
     if report.problems:
         return schema_said(report.answer(written=[], said="Nothing was written: fix the problems first."))
@@ -3294,6 +3539,7 @@ def write_workflow(a):
       ["plan", "note"], read_only=False)
 def propose_workflow(a):
     known = known_here()
+    known.update(reach_named(a["plan"]))
     report = build_workflow.check(SCHEMA, a["plan"], known)
     if report.problems:
         return schema_said(report.answer(said="Not proposed: fix the problems first."))
@@ -3370,20 +3616,25 @@ def propose_rules(a):
         return schema_said(report.answer(said="Not proposed: fix the problems first."))
     draft = change(call("POST", "/api/changes", {"kind": "rules", "target": a["plan"]["key"],
                                                  "payload": {"dmnXml": build_rules.dmn(a["plan"])}, "note": a["note"]}))
+    # a table may be what holds a value an agent judges
+    if isinstance(draft, dict) and draft.get("status") == "DRAFT" and draft.get("id"):
+        draft = with_reach(draft)
     return schema_said(report.answer(draft=draft))
 
 
 CALCULATION = {"type": "object", "description": "the calculation shaped like calculation.schema.json: {name, description, "
                "workbook, columns: [{key, name, group, cell}], lines: [{key, name, given, type (money, share, times, "
                "number, or text for a given line of words such as a name, a country or a ticker), formula, cell, note, "
-               "example, columns, groups, check, assumption}]}"}
+               "example, columns, groups, check, assumption, judged: for a given number, true when whoever gives it judges it (an estimate, a "
+               "rate an agent proposes), false when it is read somewhere; in a workbook a number the business keeps there is an assumption}]}"}
 
 
 @tool("check_calculation",
       "Check a calculation made line by line before it is written or proposed, as the installation will: every line "
       "named once and by a name people know, a line of words (type text) given by the step with one value and neither "
       "a check nor an assumption, a value per column only where there are columns, every line of a calculation worked "
-      "out by an Excel model at its cell. Formulas are worked out by the installation: try_calculation.",
+      "out by an Excel model at its cell. Lists the given numbers nobody said are judged or read: ask the user which an agent "
+      "judges and mark them, never guess; one not marked is taken as read, and how far it moves the result is held against nothing. Formulas are worked out by the installation: try_calculation.",
       {"calculation": CALCULATION}, ["calculation"])
 def check_calculation(a):
     return schema_said(build_calculation.check(SCHEMA, a["calculation"]).answer())
@@ -3547,7 +3798,8 @@ SOLUTION_ARGS = {
       "calculation and connection's operation that a workflow or an agent names one the solution or the installation "
       "has, reads given to agents as tools and commands as commands, and each workflow's scenarios file "
       "(caseTypes[].scenarios) there. Follows what each workflow would do without a word, through the workflows it runs, as "
-      "check_workflow_plan does. Never says the solution is ready: `said` is how it stands and `left` everything still "
+      "check_workflow_plan does. Names the numbers an agent gives a calculation that nobody said are judged or read, and holds the "
+      "lines about how far agents may move results (caseTypes[].reach) against the steps. Never says the solution is ready: `said` is how it stands and `left` everything still "
       "open, each with what to do; tell the user all of it.", SOLUTION_ARGS, ["folder", "solution"])
 def check_solution(a):
     known = known_here(None, None, a.get("connections"))
@@ -3595,7 +3847,8 @@ def write_solution(a):
       "stays in Test run or Live as it is), in the order they are to be applied, once check_solution and "
       "check_connection find nothing that stops it. A part the installation has exactly so already gets no draft and "
       "is listed under unchanged. A workflow's scenarios in JSON (write_scenarios) are proposed right after it; scenarios "
-      "in YAML are not read here: propose them with propose_scenarios. Calculations are proposed with propose_change "
+      "in YAML are not read here: propose them with propose_scenarios. What it says of a workflow's data and of how far agents may "
+      "move its results (data, reach) is proposed too, not confirmed: only a person confirms it. Calculations are proposed with propose_change "
       "(kind calculation). The answer says how many situations each workflow is obliged to have checked are not "
       "checked by approved scenarios (`notReady`): until they are, the solution is not ready to go live.",
       {"folder": SOLUTION_ARGS["folder"], "solution": SOLUTION_ARGS["solution"],
@@ -3703,6 +3956,14 @@ def propose_solution(a):
                 # proposed, never confirmed: a person confirms each line on the screen
                 propose("workflow-data", case_type["key"], build_data.data_of(data),
                         "what is said about the data of the workflow %s (not confirmed)" % case_type["key"])
+        if case_type.get("reach") and not case_type.get("tenantId"):
+            lines, wrong = build_solution.read_reach(folder, case_type["reach"])
+            if wrong:
+                not_proposed.append("how far agents may move the results of the workflow %s: %s" % (case_type["key"], wrong))
+            else:
+                # proposed, never confirmed: a person confirms each line on the screen
+                propose("workflow-reach", case_type["key"], build_reach.lines_of(lines),
+                        "how far agents may move the results of the workflow %s (not confirmed)" % case_type["key"])
     # what each workflow drafted is obliged to have checked, read once its scenarios are proposed too
     obligations, unreadable = [], []
     for d in drafts:
@@ -3712,6 +3973,9 @@ def propose_solution(a):
                 unreadable.append(said)
             else:
                 obligations += workflows
+            moved = with_reach({"id": d["draft"]})
+            if moved.get("reachHeld"):
+                d["reachHeld"] = moved["reachHeld"]
     answer = {}
     if unchecked_said(obligations):
         answer["notReady"] = unchecked_said(obligations)
@@ -3748,7 +4012,9 @@ def handle(message):
                                 "workflow_parts, make it as data, check it (check_connection, check_workflow_plan, "
                                 "check_calculation, check_solution) until nothing stops it, then write or propose it: that does not make it ready, so tell the user what each answer says is left. "
                                 "What is right when a value is missing is the owner's to say (get_data); propose lines, "
-                                "never confirm them: a person does that on the screen. Show money where it matters: "
+                                "never confirm them: a person does that on the screen. So is how far agents may move what a "
+                                "calculation works out (get_reach): ask for the number, never make it up, and when it does not "
+                                "hold never raise it on your own idea. Show money where it matters: "
                                 "what a change costs, saves or earns."}
     if method == "ping":
         return {}

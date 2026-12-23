@@ -245,6 +245,8 @@ class Scenarios(unittest.TestCase):
             if path.endswith("/data"):
                 return {"workflows": []} if path.startswith("/api/changes/") else {"workflow": "orderThanks", "ready": False,
                                                                                     "said": "Nothing is said about its data yet", "lines": [], "rules": []}
+            if path.endswith("/reach"):
+                return {"workflows": []} if path.startswith("/api/changes/") else {"workflow": "orderThanks", "ready": True, "calculations": []}
             if path == "/api/scenario-rights":
                 if rights is None:
                     raise server.Refused("not there", 404, {})
