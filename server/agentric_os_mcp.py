@@ -36,7 +36,7 @@ import urllib.request
 import uuid
 import xml.etree.ElementTree as ElementTree
 
-VERSION = "0.4.6"
+VERSION = "0.4.7"
 PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"]
 TIMEOUT = float(os.environ.get("AGENTRIC_OS_TIMEOUT", "60"))
 
