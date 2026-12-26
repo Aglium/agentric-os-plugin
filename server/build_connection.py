@@ -355,6 +355,12 @@ def _hold_together(schema, description, report):
             undo = (redo.get("undo") or {}).get("operation")
             if undo and undo not in names:
                 report.problem(at, "is to be cancelled with “%s”, which is not among its actions" % undo)
+        outside = o.get("changesOutside")
+        if outside is not None and not command:
+            report.warn(at, "only looks something up, so changesOutside says nothing for it")
+        elif outside is False and (redo.get("kind") if isinstance(redo, dict) else redo) == "sends":
+            report.problem(at, "is said to change nothing outside (changesOutside: false) and to send something that cannot be taken back (redo: sends). "
+                               "An action that changes nothing outside is really done in a test run: take changesOutside: false away when it sends anything")
         if not command and o.get("repeatable") is not None:
             report.warn(at, "only looks something up, which is always harmless to send again, so repeatable says nothing for it")
         reasons = [r.get("reason") for r in o.get("refuses") or [] if isinstance(r, dict) and r.get("reason")]

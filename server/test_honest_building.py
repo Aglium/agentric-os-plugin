@@ -273,6 +273,15 @@ class ScenariosAndStandIn(unittest.TestCase):
         wrong["operations"][1]["undo"] = {"operation": "van.cancel"}
         self.assertIn("beside redo, where it is not read", json.dumps(build_connection.check(SCHEMA, wrong, None).problems))
 
+    def test_an_action_that_changes_nothing_outside_sends_nothing(self):
+        said = copy.deepcopy(CONNECTION)
+        said["operations"][1]["changesOutside"] = False
+        self.assertNotIn("changesOutside", json.dumps(build_connection.check(SCHEMA, said, None).problems))
+        said["operations"][1]["redo"] = "sends"
+        self.assertIn("take changesOutside: false away", json.dumps(build_connection.check(SCHEMA, said, None).problems))
+        said["operations"][0]["changesOutside"] = False
+        self.assertIn("so changesOutside says nothing for it", json.dumps(build_connection.check(SCHEMA, said, None).warnings))
+
     def test_the_contract_set_says_what_runs_for_events_and_one_time_actions(self):
         description = copy.deepcopy(CONNECTION)
         description["eventSources"] = [{"name": "parcels", "events": ["parcel.ready"]}]
