@@ -318,6 +318,9 @@ def tool(name, description, properties=None, required=None, read_only=True, dest
     return register
 
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import work_card  # noqa: E402
+
 S = {"type": "string"}
 I = {"type": "integer"}
 B = {"type": "boolean"}
@@ -640,9 +643,96 @@ def draft_workflow_from_description(a):
     return call("POST", "/api/workflow-launches", {k: a[k] for k in ("description", "byHandMinutes", "byHandRole") if k in a})
 
 
+CARD_MINUTES = {"byHandMinutes": dict(I, description="how long the work takes a person today, as the user says it"),
+                "byHandRole": dict(S, description="whose work it is, a role of the price list (get_prices)")}
+
+
+def card_connections():
+    """The connections as they are now; None when they could not be read."""
+    try:
+        connections = call("GET", "/api/connectors")
+    except Refused:
+        return None
+    return connections if isinstance(connections, list) else None
+
+
+def card_in(a):
+    a = read_in(a, "card", "cardPath", "the card")
+    if a.get("card") is None:
+        raise Refused("Give the card in `card`, or as a JSON file in `cardPath`")
+    return a
+
+
+@tool("check_work_card",
+      "Work done once in this conversation and accepted is to be done again and again: puts it on a card and checks it, "
+      "sending nothing. Answers with the card as the user has to see it (`show`, give it whole and word for word), the "
+      "sources no connection covers, which people will be asked for each time (`notCovered`), what looks like private data "
+      "in it (`privateData`), and `shown`, the stamp make_workflow_from_card asks for. The card holds only what the user "
+      "said, did or accepted: ask for what is missing, never make it up.",
+      dict({"card": work_card.SCHEMA, "cardPath": dict(S, description="instead of card: a JSON file on this computer holding it")},
+           **CARD_MINUTES))
+def check_work_card(a):
+    a = card_in(a)
+    card = a["card"]
+    wrong = work_card.problems(card)
+    if wrong:
+        return {"canBeSent": False, "problems": wrong}
+    connections = card_connections()
+    missing = work_card.not_covered(card, connections)
+    said = work_card.description(card, missing)
+    private = work_card.private_data(card)
+    answer = {"canBeSent": True, "show": work_card.shown(card, missing), "notCovered": missing or [],
+              "privateData": private, "shown": work_card.stamp(card, said, a.get("byHandMinutes"), a.get("byHandRole")),
+              "tellTheUser": [
+                  "Nothing has been sent. The whole card goes to the installation and is kept there with the workflow's "
+                  "draft; the description made of it is read by the installation's AI model, and the accepted results are "
+                  "kept as examples, which its AI model reads when changes are checked on them.",
+                  ("It holds what looks like private data (privateData): show each and ask whether it goes or is taken out."
+                   if private else "No email address, phone, account number or password was found in it.")
+                  + " Names, addresses and amounts are not looked for: the user reads the card for those.",
+                  "After the user's yes: make_workflow_from_card with this same card and `shown`."]}
+    if connections is None:
+        answer["tellTheUser"].insert(0, "The installation's connections could not be read, so it is not known which sources they cover.")
+    elif missing:
+        answer["tellTheUser"].insert(0, "Say first which sources no connection covers: a person will be asked for them each time, "
+                                        "until a connection offers them.")
+    without = [n for n, one in enumerate(card.get("accepted") or [], 1) if not one.get("reads")]
+    if without:
+        answer["tellTheUser"].append("For accepted results %s nobody said what the systems answered then. Checks on them will say "
+                                     "“not checked” wherever the workflow reads a system, and never count them as right."
+                                     % ", ".join(str(n) for n in without))
+    if not card.get("accepted"):
+        answer["tellTheUser"].append("There is no accepted result on the card: the workflow will have nothing to be compared with.")
+    return answer
+
+
+@tool("make_workflow_from_card",
+      "Make a permanent workflow from a card the user has seen and said yes to: as draft_workflow_from_description, with "
+      "the card kept beside it as where the workflow came from and its accepted results as examples once it is applied. "
+      "Only on the user's explicit yes to the card check_work_card showed; `shown` is the stamp it gave, and a card changed "
+      "since is refused. Nothing is live until a person applies the draft. Follow it with get_workflow_launch. Needs the "
+      "right to propose changes.",
+      dict({"card": work_card.SCHEMA, "cardPath": dict(S, description="instead of card: the same JSON file"),
+            "shown": dict(S, description="the stamp check_work_card gave for exactly this card")}, **CARD_MINUTES),
+      ["shown"], read_only=False)
+def make_workflow_from_card(a):
+    a = card_in(a)
+    card = a["card"]
+    wrong = work_card.problems(card)
+    if wrong:
+        raise Refused("The card cannot be sent: " + "; ".join(wrong))
+    said = work_card.description(card, work_card.not_covered(card, card_connections()))
+    if a["shown"] != work_card.stamp(card, said, a.get("byHandMinutes"), a.get("byHandRole")):
+        raise Refused("This is not the card the user saw: it, or what the connections cover, has changed since. Nothing was "
+                      "sent. Run check_work_card again, show the card and ask once more")
+    body = {k: a[k] for k in ("byHandMinutes", "byHandRole") if a.get(k) is not None}
+    return call("POST", "/api/workflow-launches", dict(body, description=said, card=card))
+
+
 @tool("get_workflow_launch",
       "Where a workflow made from a description got to: the draft and what it holds, what is missing, how trying it on "
-      "examples went (`trial`, `tried`, `asExpected`), and when it was described, drafted, tried and put in test run. With "
+      "examples went (`trial`, `tried`, `asExpected`), and when it was described, drafted, tried and put in test run; for one "
+      "made from a card, the card and which accepted results became examples (`acceptedKept`, with `whyNot`). With "
       "workflow instead of id: how long that workflow took to launch and the changes made to it since.",
       {"id": S, "workflow": S})
 def get_workflow_launch(a):
@@ -1615,6 +1705,19 @@ def case_examples(a):
       ["caseId", "of", "key"], read_only=False)
 def add_example(a):
     return call("POST", "/api/examples", {k: a.get(k) for k in ("caseId", "of", "key", "why")})
+
+
+@tool("add_outside_example",
+      "Keep work done outside the installation, whose result somebody accepted, as an example of a workflow that is live or "
+      "in test run. Say what is known and nothing more: the day it was for (`at`) or what came in (`event`), what the systems "
+      "answered then (`reads`), what people answered, and of the result what matters. The answer says what the example cannot "
+      "check (`cannotCheck`): tell the user. A check never counts it as right where that cannot be known (`not-checked`). Show "
+      "the user everything that goes, private data above all, and send it only on their yes. Needs an access that may propose "
+      "changes.",
+      dict({"key": dict(S, description="the workflow's key")}, **work_card.SCHEMA["properties"]["accepted"]["items"]["properties"]),
+      ["key", "origin", "answer"], read_only=False)
+def add_outside_example(a):
+    return call("POST", "/api/examples/outside", {k: v for k, v in a.items() if v is not None})
 
 
 @tool("mark_reference_example",

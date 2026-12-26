@@ -47,7 +47,8 @@ claude plugin marketplace update agentric-os
 To take the plugin away again, with what it kept: `claude plugin uninstall agentric-os@agentric-os` and
 `claude plugin marketplace remove agentric-os`.
 
-Then ask in your own words, or use `/agentric-status` and `/agentric-change <what should change>`.
+Then ask in your own words, or use `/agentric-status`, `/agentric-change <what should change>` and `/agentric-keep-doing
+<what, and when>`.
 
 ## Any other MCP client (Cursor, Codex, Claude Desktop, ...)
 
@@ -196,6 +197,12 @@ went away.
 
 It can make a new workflow from a description in plain words, as one draft built only from what your connections already
 offer, try it on recent events without sending anything, and say how long it took to launch.
+
+Work you did once with your own assistant and accepted can become permanent: the plugin puts it on a card (the work, when,
+done when, the sources, what may be done alone, only with approval and never, the checks, the accepted results, your
+corrections) and shows it to you whole, with the sources no connection covers, for which people will be asked, and what
+looks like private data. Nothing goes before your yes, and only the card you saw can go. The installation makes a draft of
+a workflow from it and, once you apply it, keeps the accepted results as examples, saying what they cannot check.
 
 It builds configurations without the platform's code: connections (their description and their routes on Apache
 Camel, including pages and webhooks a connection serves at `/connections/<name>/` of the installation's address, files

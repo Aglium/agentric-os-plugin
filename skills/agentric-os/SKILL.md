@@ -21,8 +21,8 @@ is made of the same few general parts, and you change them through the `agentric
 | Prices and rates | Model prices and what an hour of each role costs | `get_prices` |
 | Cases | Runs of workflows, and the ways out of one that stopped or will not go on | `list_cases` (with `subjectType` and `subjectId`: the cases of one subject, open and finished, matched exactly), `get_case`, `list_approvals`, `list_questions`, `answer_question`, `retry_case`, `take_over_case`, `close_case` |
 | Files of a case | Reports, scans and books of figures given to a case, read page by page; found in and quoted by page as its agents do, with what reading and finding cost | `list_case_files`, `search_case_files`, `read_case_file_page`, `give_case_file`, `read_case_file_again`, `remove_case_file` |
-| New workflows | Made from a description | `draft_workflow_from_description`, `get_workflow_launch`, `try_workflow_draft`, `set_workflow_draft_senders` |
-| Examples and exams | Cases with a known right answer, and changes tried on them before they are applied | `list_examples`, `case_examples`, `add_example`, `mark_reference_example`, `remove_example`, `run_exam`, `get_exam`, `stop_exam` |
+| New workflows | Made from a description, or from a card of work done once and accepted | `draft_workflow_from_description`, `check_work_card`, `make_workflow_from_card`, `get_workflow_launch`, `try_workflow_draft`, `set_workflow_draft_senders` |
+| Examples and exams | Cases with a known right answer, and changes tried on them before they are applied | `list_examples`, `case_examples`, `add_example`, `add_outside_example`, `mark_reference_example`, `remove_example`, `run_exam`, `get_exam`, `stop_exam` |
 | Scenarios | What a workflow has to do, as situations it is tried on (what starts the case, what the systems, agents and people answer, what the case must and must never come to); a draft of it is applied only once they pass on exactly that version | `get_obligations`, `get_scenarios`, `check_scenarios`, `write_scenarios`, `propose_scenarios`, `run_scenarios`, `get_scenario_run`, `get_scenario_result`, `stop_scenario_run`, `approve_scenarios` (a person's, only on their word) |
 | Data and the five rules | What the owner says is right when each value a workflow works from is missing (required, may be replaced and by what, does not matter), whether each line holds in the runs, and the five rules every case keeps | `get_data`, `check_data`, `write_data`, `propose_data` (a person confirms lines on the screen; no tool does) |
 | Problems | What is wrong with the installation or works badly in it, what it costs, and what was drafted about it | `list_problems`, `get_problem` |
@@ -127,6 +127,20 @@ is made of the same few general parts, and you change them through the `agentric
    connection, `routing` says which of them it takes (rows of Who takes new messages applied with it) or what the
    assistant asks; set the senders the user names, or take the rows out, with `set_workflow_draft_senders`.
    `get_workflow_launch` with `workflow` says how long it took to launch.
+   **Work done once becomes permanent.** When the user accepts work you did together and says to keep doing it:
+   1. Put the **card** together from this conversation, the finished files and what they corrected: the work, when it is
+      done (by time or by what comes in), done when, sources, what not to take, what to ask, what may be done alone, only
+      with approval and never, the checks, the accepted results and the corrections as rules for next time. Only what the
+      user said, did or accepted; ask for the rest, a few questions at a time. Sending, paying and changing something
+      outside go under approval unless the user said otherwise.
+   2. Match each source to a read of `list_connections`. Where none covers it, leave `connection` out: a person is asked.
+   3. `check_work_card` sends nothing. Show its `show` whole and word for word, what is `notCovered` first, then each thing
+      in `privateData` with the question whether it goes. Take out what they say, and check again.
+   4. Only after their yes to that very card: `make_workflow_from_card` with its `shown`. A yes to the idea, or to an earlier
+      card, is not a yes to this one.
+   5. Read `get_workflow_launch`, say what the draft holds and what is `missing`, and try it. Once a person applied it, the
+      workflow is what counts: the card stays as where it came from and is not edited; what changes goes through drafts.
+   An accepted result of a later time done by hand is added with `add_outside_example`, again shown first.
 11. **Keep it general.** Express the business through these parts. Do not invent special fields or hard-code one
    customer's data in a process: put values in settings, wording in texts, decisions in rules.
 
