@@ -643,6 +643,9 @@ def draft_workflow_from_description(a):
     return call("POST", "/api/workflow-launches", {k: a[k] for k in ("description", "byHandMinutes", "byHandRole") if k in a})
 
 
+# how long a final file is waited for while it is read
+FINAL_FILE_SECONDS = 90
+
 CARD_MINUTES = {"byHandMinutes": dict(I, description="how long the work takes a person today, as the user says it"),
                 "byHandRole": dict(S, description="whose work it is, a role of the price list (get_prices)")}
 
@@ -833,6 +836,54 @@ def report_correction(a):
         if a.get(key):
             body[key] = a[key]
     return call("POST", "/api/cases/%s/corrections" % quote(a["caseId"]), body)
+
+
+@tool("compare_final_file",
+      "The final file of a finished case, as the user really handed it over, next to the file the case made: gives the file "
+      "from this computer to the case, waits until it is read, and answers what differs in the text and the tables, each "
+      "difference with its number. With `file` instead of `path`: a file the case has already. Changes nothing else. Ask the "
+      "user about every difference whether it has to be so from now on or was so this once, and send their answers with "
+      "decide_final_file. Pictures, fonts and the look of the pages are not compared: say so. Only on the user's word. Needs "
+      "the right to work with cases.",
+      {"caseId": S, "path": dict(S, description="the final file on this computer"),
+       "file": dict(S, description="or the id of a file of the case, from list_case_files"),
+       "made": dict(S, description="the file the case made, by its id; needed when it made several")},
+      ["caseId"], read_only=False)
+def compare_final_file(a):
+    if bool(a.get("path")) == bool(a.get("file")):
+        raise Refused("Give the final file either as `path` on this computer or as `file`, one the case has already")
+    case = quote(a["caseId"])
+    file = a.get("file") or send_file("/api/cases/%s/files" % case, a["path"])["id"]
+    body = {"file": file}
+    if a.get("made"):
+        body["made"] = a["made"]
+    until = time.time() + FINAL_FILE_SECONDS
+    while True:
+        listed = call("GET", "/api/cases/%s/files" % case)
+        reading = [f["name"] for f in listed if f.get("status") in ("waiting", "reading") and f.get("id") in (file, a.get("made"))]
+        if not reading:
+            break
+        if time.time() > until:
+            return {"file": file, "status": "reading", "said": "“%s” is still being read. Ask again in a minute with `file` "
+                                                               "instead of `path`, so that it is not given twice" % reading[0]}
+        time.sleep(2)
+    return call("POST", "/api/cases/%s/final-files" % case, body)
+
+
+@tool("decide_final_file",
+      "What the user said of the differences compare_final_file showed: each a rule from now on (`rule: true`) or so this "
+      "once (`rule: false`), with why in a line. A rule becomes a correction of the value the document was made from: the case "
+      "is kept as an example with it and a change is looked for, which a person applies. Where `words` says nothing is drafted "
+      "by itself, offer to propose the change of the workflow or the template. Only with the user's own answer for each "
+      "difference; leave out those they did not answer. A difference is decided once. Needs the right to work with cases.",
+      {"caseId": S, "comparison": dict(S, description="the id compare_final_file answered with"),
+       "differences": {"type": "array", "items": {"type": "object", "properties": {
+           "n": dict(I, description="the difference's number"), "rule": B,
+           "why": dict(S, description="why, one line of up to 300 characters")}, "required": ["n", "rule"], "additionalProperties": False}}},
+      ["caseId", "comparison", "differences"], read_only=False)
+def decide_final_file(a):
+    return call("POST", "/api/cases/%s/final-files/%s/decisions" % (quote(a["caseId"]), quote(a["comparison"])),
+                {"differences": a["differences"]})
 
 
 @tool("list_corrections",

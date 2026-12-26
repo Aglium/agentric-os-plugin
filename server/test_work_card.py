@@ -102,5 +102,37 @@ class Card(unittest.TestCase):
         self.assertEqual([("/api/examples/outside", {"key": "monthly-report", "at": "2027-01-01", "origin": "by hand", "answer": {"result": "x"}})], self.sent)
 
 
+class FinalFile(unittest.TestCase):
+    def installation(self, statuses):
+        self.calls = []
+        left = list(statuses)
+
+        def call(method, path, body=None, query=None, timeout=None):
+            self.calls.append((method, path, body))
+            if method == "GET":
+                return [{"id": "f9", "name": "Final.docx", "status": left.pop(0) if len(left) > 1 else left[0]}]
+            return {"id": "x1", "toDecide": 1}
+        return mock.patch.multiple(server, call=mock.Mock(side_effect=call), send_file=mock.Mock(return_value={"id": "f9"}))
+
+    def test_it_is_given_read_and_compared(self):
+        with self.installation(["reading", "read"]), mock.patch.object(server.time, "sleep"):
+            self.assertEqual("x1", server.compare_final_file({"caseId": "c1", "path": "/x/Final.docx"})["id"])
+        self.assertEqual(("POST", "/api/cases/c1/final-files", {"file": "f9"}), self.calls[-1])
+
+    def test_one_that_is_read_for_long_is_not_given_twice(self):
+        with self.installation(["reading"]), mock.patch.object(server, "FINAL_FILE_SECONDS", -1):
+            answer = server.compare_final_file({"caseId": "c1", "path": "/x/Final.docx"})
+        self.assertEqual("f9", answer["file"])
+        self.assertIn("with `file` instead of `path`", answer["said"])
+        self.assertNotIn("POST", [method for method, _, _ in self.calls])
+        with self.assertRaises(server.Refused):
+            server.compare_final_file({"caseId": "c1"})
+
+    def test_only_what_the_user_answered_goes(self):
+        with self.installation(["read"]):
+            server.decide_final_file({"caseId": "c1", "comparison": "x1", "differences": [{"n": 2, "rule": False}]})
+        self.assertEqual([("POST", "/api/cases/c1/final-files/x1/decisions", {"differences": [{"n": 2, "rule": False}]})], self.calls)
+
+
 if __name__ == "__main__":
     unittest.main()

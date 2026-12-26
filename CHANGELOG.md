@@ -5,6 +5,7 @@ does adds a line under Unreleased in the same commit (see AGENTS.md).
 
 ## Unreleased
 
+- The final file of a finished case can be given back and compared with the file the case made (`compare_final_file`); the user says of each difference whether it is a rule or was so this once (`decide_final_file`). **Needs:** an installation with `POST /api/cases/{id}/final-files`.
 - Work done once in a conversation and accepted becomes a permanent workflow: `check_work_card` puts it on a card, says which sources no connection covers and what looks like private data, and sends nothing; `make_workflow_from_card` sends only the card that was shown, after the user's yes. `/agentric-keep-doing` starts it. **Needs:** an installation that takes `card` with `POST /api/workflow-launches`.
 - `add_outside_example` keeps work done outside the installation as an example of a workflow and says what it cannot check. **Needs:** an installation with `POST /api/examples/outside`.
 - A connection's command may say that it changes nothing outside (`changesOutside: false`), so that a test run really does it: `check_connection` takes it, refuses it beside `redo: sends` and says when it means nothing. The schema carried is synced.

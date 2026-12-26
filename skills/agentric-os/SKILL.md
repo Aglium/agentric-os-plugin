@@ -29,6 +29,7 @@ is made of the same few general parts, and you change them through the `agentric
 | Unusual situations and Test run | Situations agents keep meeting, and how a workflow in Test run compares with people | `list_repeating_situations`, `close_situation`, `test_run`, `compare_case` |
 | Why a value is what it is | Each value of a case followed back to its sources: the answer a system gave then, the row of rules, the agent and the words it quoted, the person who changed it and why | `explain_value`, `list_weak_values`, `get_kept_answer`, `get_case_decisions` |
 | A value that is wrong | What a person says is wrong and how it should be: used in the case where it still can be, kept as the right answer, and fixed for the cases after it by the Improver | `report_correction`, `list_corrections`, `get_redo_plan`, `redo_case` |
+| The final file after the case | What the user changed in a document before handing it over, next to the file the case made, each difference a rule or so once | `compare_final_file`, `decide_final_file` |
 | Corrections that repeat | Values people keep changing before they approve, with why: a rule, an entry of the knowledge or an agent's instructions to put right | `list_repeated_changes` |
 
 ## How to work
@@ -141,6 +142,10 @@ is made of the same few general parts, and you change them through the `agentric
    5. Read `get_workflow_launch`, say what the draft holds and what is `missing`, and try it. Once a person applied it, the
       workflow is what counts: the card stays as where it came from and is not edited; what changes goes through drafts.
    An accepted result of a later time done by hand is added with `add_outside_example`, again shown first.
+   **The final file after handover.** When the user changed a document by hand before handing it over, offer to give it back:
+   `compare_final_file` shows what differs from the file the case made. Go through every difference and ask: from now on,
+   or only this once? Never decide it for them, and never take silence for a rule. Send their answers with
+   `decide_final_file`, and say what its `words` say; where nothing is drafted by itself, offer to propose the change.
 11. **Keep it general.** Express the business through these parts. Do not invent special fields or hard-code one
    customer's data in a process: put values in settings, wording in texts, decisions in rules.
 

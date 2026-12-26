@@ -204,6 +204,10 @@ corrections) and shows it to you whole, with the sources no connection covers, f
 looks like private data. Nothing goes before your yes, and only the card you saw can go. The installation makes a draft of
 a workflow from it and, once you apply it, keeps the accepted results as examples, saying what they cannot check.
 
+Changed a document by hand before handing it over? Give the final file back: the plugin shows what differs from the file the
+case made and asks of each difference whether it is a rule from now on or was so this once. A rule goes the way of any
+correction, to a draft you apply.
+
 It builds configurations without the platform's code: connections (their description and their routes on Apache
 Camel, including pages and webhooks a connection serves at `/connections/<name>/` of the installation's address, files
 it gives a case, what a paid call cost, the ways an action may be refused that a workflow should tell apart, each
