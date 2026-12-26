@@ -853,6 +853,10 @@ def compare_final_file(a):
     if bool(a.get("path")) == bool(a.get("file")):
         raise Refused("Give the final file either as `path` on this computer or as `file`, one the case has already")
     case = quote(a["caseId"])
+    if not a.get("file") and not (call("GET", "/api/cases/%s" % case).get("opsCase") or {}).get("closed", True):
+        # said before the file is given, which would otherwise stay with a case it cannot be compared in
+        raise Refused("The case has not ended yet, so the file was not given to it. Compare the final file once it has ended; "
+                      "a value of a case that goes on is corrected in the case itself")
     file = a.get("file") or send_file("/api/cases/%s/files" % case, a["path"])["id"]
     body = {"file": file}
     if a.get("made"):

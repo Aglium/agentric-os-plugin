@@ -103,12 +103,14 @@ class Card(unittest.TestCase):
 
 
 class FinalFile(unittest.TestCase):
-    def installation(self, statuses):
+    def installation(self, statuses, closed=True):
         self.calls = []
         left = list(statuses)
 
         def call(method, path, body=None, query=None, timeout=None):
             self.calls.append((method, path, body))
+            if method == "GET" and not path.endswith("/files"):
+                return {"opsCase": {"closed": closed}}
             if method == "GET":
                 return [{"id": "f9", "name": "Final.docx", "status": left.pop(0) if len(left) > 1 else left[0]}]
             return {"id": "x1", "toDecide": 1}
@@ -127,6 +129,13 @@ class FinalFile(unittest.TestCase):
         self.assertNotIn("POST", [method for method, _, _ in self.calls])
         with self.assertRaises(server.Refused):
             server.compare_final_file({"caseId": "c1"})
+
+    def test_nothing_is_given_to_a_case_that_goes_on(self):
+        with self.installation(["read"], closed=False):
+            with self.assertRaises(server.Refused) as refused:
+                server.compare_final_file({"caseId": "c1", "path": "/x/Final.docx"})
+            server.send_file.assert_not_called()
+        self.assertIn("has not ended yet", str(refused.exception))
 
     def test_only_what_the_user_answered_goes(self):
         with self.installation(["read"]):

@@ -23,7 +23,8 @@ SCHEMA = {
     "description": "The card: only what the user said, did or accepted in this conversation, in their words. Leave out "
                    "what is not known and ask; never fill it in.",
     "properties": {
-        "work": dict(TEXT, description="what the work is, in a sentence or two"),
+        "work": dict(TEXT, description="what the work is, in a sentence or two; for a document made from a template, also where "
+                                       "the template is and what its places and tables are called, exactly as it names them"),
         "when": dict(TEXT, description="when it starts: by time (“on the 1st of every month, for the month before”) or "
                                        "by what comes in"),
         "doneWhen": dict(TEXT, description="what is there when it is done and right"),
