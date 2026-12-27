@@ -139,6 +139,22 @@
     "event": "An event's files go to every case the event opens or reaches. The workflow's event holds them in place of what came, each as {id, name, contentType, size}, or {name, problem} when it was not kept.",
     "answer": "Files of an operation called by a step are kept with the step's case. The step's result holds them in place of what came, each as {id, name, contentType, size}, or {name, problem} when it was not kept; never the Base64."
   },
+  "takesFiles": {
+    "rule": "A command may take files of the case it works for (takesFiles in connector.schema.json). The core hands each over as a link that works for an hour and leads only to the core itself. The program fetches them all before the route starts, following no redirect and taking no other address, and compares each with the size the core named. When one cannot be had the route is not started and nothing was done: REJECTED says in words which file is no longer there, UNAVAILABLE that the core did not answer, and the core may ask again. The files are deleted when the route is done. A link, a path and the content are never in what the program says or logs.",
+    "given": {
+      "files": [
+        {
+          "id": "the file's id in the case",
+          "name": "what it is called, with its extension",
+          "contentType": "its media type",
+          "size": 0,
+          "url": "the core's link, which the route never sees"
+        }
+      ]
+    },
+    "inRoute": "The argument is a list of {id, name, contentType, size, path}: path is the file on the program's own disk, there until the route is done. It is an empty list when no file was named.",
+    "announced": "The program tells the core with its announcement which operations take files and how much, the limit already read from its setting: setup.takesFiles, such as {\"message.send\": {\"files\": 20}}, in megabytes. A program that does not say so cannot fetch them: the core refuses the command in words instead of sending it without its files."
+  },
   "helpers": [
     {
       "bean": "hmac",

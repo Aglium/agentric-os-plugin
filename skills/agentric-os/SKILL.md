@@ -457,7 +457,8 @@ installation is reached (then the installation checks again when a draft is prop
   system before it ships: the system refusing, finding nothing, not answering, answering something that cannot be
   read, refusing the sign-in, a command repeated with the same key, each refusal it names, every argument reaching the
   system whole, and its events arriving whole, once, told apart, and not lost when the platform cannot take them or
-  receiving stops, many at once and across a restart too. A command whose repeat is not harmless says `repeatable: false`; what cancels one goes inside `redo`
+  receiving stops, many at once and across a restart too. A command that sends files of the case (attachments) says which argument takes them: `takesFiles: {files: {mostMb: 20}}`; whoever acts names files of the case by id or name, never an address, and a route finds each fetched, under `path`.
+  A command whose repeat is not harmless says `repeatable: false`; what cancels one goes inside `redo`
   (`{kind: creates, undo: {operation, arguments}}`), never beside it. What a source of events also receives and does not
   pass on is named under its `leavesOut`, in words for the people who choose the events. Write its stand-in
   (`standIn`, kept as stand-in.yaml beside connector.yaml) from the system's documentation, with made-up values only:

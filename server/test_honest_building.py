@@ -282,6 +282,20 @@ class ScenariosAndStandIn(unittest.TestCase):
         said["operations"][0]["changesOutside"] = False
         self.assertIn("so changesOutside says nothing for it", json.dumps(build_connection.check(SCHEMA, said, None).warnings))
 
+    def test_an_action_says_which_of_its_arguments_takes_files(self):
+        def problems(description):
+            return json.dumps(build_connection.check(SCHEMA, description, None).problems, ensure_ascii=False)
+
+        said = copy.deepcopy(CONNECTION)
+        said["operations"][1]["takesFiles"] = {"files": {"mostMb": 10, "setting": "depot.files-mb"}}
+        self.assertIn("takes files as “files”", problems(said))
+        self.assertIn("the setting “depot.files-mb”", problems(said))
+        said["operations"][1]["arguments"]["files"] = "Files of the case that go with it"
+        said["optionalConfiguration"] = ["depot.files-mb"]
+        self.assertNotIn("takesFiles", problems(said))
+        said["operations"][0]["takesFiles"] = {"id": {}}
+        self.assertIn("only looks something up, and only an action", problems(said))
+
     def test_the_contract_set_says_what_runs_for_events_and_one_time_actions(self):
         description = copy.deepcopy(CONNECTION)
         description["eventSources"] = [{"name": "parcels", "events": ["parcel.ready"]}]

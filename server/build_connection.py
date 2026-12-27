@@ -361,6 +361,17 @@ def _hold_together(schema, description, report):
         elif outside is False and (redo.get("kind") if isinstance(redo, dict) else redo) == "sends":
             report.problem(at, "is said to change nothing outside (changesOutside: false) and to send something that cannot be taken back (redo: sends). "
                                "An action that changes nothing outside is really done in a test run: take changesOutside: false away when it sends anything")
+        taken = o.get("takesFiles")
+        if taken and not command:
+            report.problem(at, "only looks something up, and only an action that changes something can be given files of the case: take takesFiles away")
+        for argument, said in (taken.items() if isinstance(taken, dict) else []):
+            if argument not in (o.get("arguments") or {}):
+                report.problem(at + ".takesFiles", "takes files as “%s”, which is not among its arguments. Add it there with a few words on "
+                                                   "what it is" % argument)
+            setting = said.get("setting") if isinstance(said, dict) else None
+            if setting and setting not in (description.get("configuration") or []) + (description.get("optionalConfiguration") or []):
+                report.problem(at + ".takesFiles", "is said to be limited by the setting “%s”, which the description does not list. Add it to "
+                                                   "optionalConfiguration" % setting)
         if not command and o.get("repeatable") is not None:
             report.warn(at, "only looks something up, which is always harmless to send again, so repeatable says nothing for it")
         reasons = [r.get("reason") for r in o.get("refuses") or [] if isinstance(r, dict) and r.get("reason")]

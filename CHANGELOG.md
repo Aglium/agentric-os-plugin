@@ -5,6 +5,7 @@ does adds a line under Unreleased in the same commit (see AGENTS.md).
 
 ## Unreleased
 
+- A connection's command may say which of its arguments takes files of the case (`takesFiles`), such as the attachments of a letter: `check_connection` takes it and says when the argument or the setting it names is not listed. The schema carried is synced. **Needs:** `agentric-os` and `agentric-os-runner` that hand files over.
 - The card of work done once is shown with everything that goes with it: the reads of each source, how long the work takes a person and whose it is, and the rule added to its description. A part no card has is refused inside a source and an accepted result too, where it went without being shown.
 - The search for private data goes by the names of fields as well, finds phones written without a country's code, and finds passwords and keys however they are said (“the password is …”, a client secret, a bearer token, a key of the installation, a private key, a password inside an address). A password or a key is never sent. When it finds nothing it says that this does not mean there is nothing, and that the card has to be read.
 - `check_outside_example` shows a result of work done outside before it goes, and `add_outside_example` sends only what was shown (`shown`), as a card does.

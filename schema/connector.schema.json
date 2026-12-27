@@ -162,6 +162,18 @@
           "type": "boolean",
           "description": "Of a command: whether sending it again with the same idempotency key is harmless, as it is unless said. false when the system would do it twice and the connection cannot tell that it was done: the command is then sent once, and when no answer comes it is read back (verify) or left to a person as not known to be done"
         },
+        "takesFiles": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "mostMb": {"type": "number", "minimum": 0.1, "description": "The most all files of one call may be together, in megabytes (1024 × 1024 bytes); 20 when unsaid. Say what the system takes: a letter comes out about a third larger than its files"},
+              "setting": {"$ref": "#/$defs/settingKey", "description": "The setting an administrator changes that limit with, in megabytes; listed under configuration too, as an optional one"}
+            }
+          },
+          "description": "Only for a command: which of its arguments takes files of the case, by the argument's name, listed under arguments too. Whoever acts names files of the same case, by id or, when only one file has it, by name; the core refuses a file of another case, a missing one, a name several have, an address or content, and more than the limit. It works them out before the approval and hands the route the very files that were approved, already fetched (connector-contract.json, takesFiles). All of them go or the command does not."
+        },
         "changesOutside": {
           "type": "boolean",
           "description": "Of a command: whether doing it changes anything outside the platform, as it does unless said. false only for one that changes no other system, sends nothing to anybody and gives the case at most something of its own, such as a document put together from a template: it is then really done in a test run, so that what came of it can be looked at, where every other command is only recorded. The approval rules judge it as any other; an exam, a trial of a draft and a scenario only record it. Never say false for one that writes into a system, books, pays or sends."
