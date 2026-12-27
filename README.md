@@ -201,7 +201,9 @@ offer, try it on recent events without sending anything, and say how long it too
 Work you did once with your own assistant and accepted can become permanent: the plugin puts it on a card (the work, when,
 done when, the sources, what may be done alone, only with approval and never, the checks, the accepted results, your
 corrections) and shows it to you whole, with the sources no connection covers, for which people will be asked, and what
-looks like private data. Nothing goes before your yes, and only the card you saw can go. The installation makes a draft of
+looks like private data. The search knows how emails, phones, account numbers, passwords and keys are usually written and
+nothing else, so read the card yourself. A password or a key never goes. Nothing goes before your yes, and only the card you
+saw can go; a result of a later time you add as an example is shown and sent the same way. The installation makes a draft of
 a workflow from it and, once you apply it, keeps the accepted results as examples, saying what they cannot check.
 
 Changed a document by hand before handing it over? Give the final file back: the plugin shows what differs from the file the

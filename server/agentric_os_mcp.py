@@ -670,7 +670,8 @@ def card_in(a):
       "Work done once in this conversation and accepted is to be done again and again: puts it on a card and checks it, "
       "sending nothing. Answers with the card as the user has to see it (`show`, give it whole and word for word), the "
       "sources no connection covers, which people will be asked for each time (`notCovered`), what looks like private data "
-      "in it (`privateData`), and `shown`, the stamp make_workflow_from_card asks for. The card holds only what the user "
+      "in it (`privateData`), and `shown`, the stamp make_workflow_from_card asks for. A password or a key is never sent: with one, "
+      "or with a part no card has, it says what to take out (`problems`). The card holds only what the user "
       "said, did or accepted: ask for what is missing, never make it up.",
       dict({"card": work_card.SCHEMA, "cardPath": dict(S, description="instead of card: a JSON file on this computer holding it")},
            **CARD_MINUTES))
@@ -684,15 +685,13 @@ def check_work_card(a):
     missing = work_card.not_covered(card, connections)
     said = work_card.description(card, missing)
     private = work_card.private_data(card)
-    answer = {"canBeSent": True, "show": work_card.shown(card, missing), "notCovered": missing or [],
+    answer = {"canBeSent": True, "show": work_card.shown(card, missing, a.get("byHandMinutes"), a.get("byHandRole")), "notCovered": missing or [],
               "privateData": private, "shown": work_card.stamp(card, said, a.get("byHandMinutes"), a.get("byHandRole")),
               "tellTheUser": [
                   "Nothing has been sent. The whole card goes to the installation and is kept there with the workflow's "
                   "draft; the description made of it is read by the installation's AI model, and the accepted results are "
                   "kept as examples, which its AI model reads when changes are checked on them.",
-                  ("It holds what looks like private data (privateData): show each and ask whether it goes or is taken out."
-                   if private else "No email address, phone, account number or password was found in it.")
-                  + " Names, addresses and amounts are not looked for: the user reads the card for those.",
+                  work_card.looked_for(private),
                   "After the user's yes: make_workflow_from_card with this same card and `shown`."]}
     if connections is None:
         answer["tellTheUser"].insert(0, "The installation's connections could not be read, so it is not known which sources they cover.")
@@ -702,7 +701,7 @@ def check_work_card(a):
     without = [n for n, one in enumerate(card.get("accepted") or [], 1) if not one.get("reads")]
     if without:
         answer["tellTheUser"].append("For accepted results %s nobody said what the systems answered then. Checks on them will say "
-                                     "“not checked” wherever the workflow reads a system, and never count them as right."
+                                     "“not checked” wherever the workflow reads a system, and count them neither right nor wrong."
                                      % ", ".join(str(n) for n in without))
     if not card.get("accepted"):
         answer["tellTheUser"].append("There is no accepted result on the card: the workflow will have nothing to be compared with.")
@@ -1701,13 +1700,18 @@ def exam(answer):
     lead = {"exam": said, "name": answer.get("name"), "examplesDone": "%s of %s" % (answer.get("done"), answer.get("examples")),
             "spent": answer.get("spent"), "limit": answer.get("limit")}
     before, after = answer.get("before"), answer.get("after") or {}
+    unchecked = answer.get("notChecked") or 0
     if not after.get("of"):
-        lead["result"] = "not known yet: no example is finished"
+        lead["result"] = ("not known: on none of the examples tried can it be told whether it is right" if unchecked
+                          else "not known yet: no example is finished")
     elif before:
         lead["result"] = "%s: right in %s of %s, it was %s" % (answer.get("verdict") or "not known yet", after.get("right"), after.get("of"),
                                                                before.get("right"))
     else:
         lead["result"] = "right in %s of %s, on what is live now" % (after.get("right"), after.get("of"))
+    if unchecked:
+        lead["notCheckedExamples"] = ("%s example(s) of work done outside cannot tell whether it is right: they are in no number here, "
+                                      "neither right nor wrong; `unchecked` says why of each" % unchecked)
     counts = lambda c: ("right %s, partly %s, wrong %s, did nothing %s, could not decide %s"
                         % (c.get("right"), c.get("partly"), c.get("wrong"), c.get("nothing"), c.get("couldNot"))) if isinstance(c, dict) else None
     if answer.get("afterBy"):
@@ -1762,17 +1766,56 @@ def add_example(a):
     return call("POST", "/api/examples", {k: a.get(k) for k in ("caseId", "of", "key", "why")})
 
 
+OUTSIDE = dict({"key": dict(S, description="the workflow's key")}, **work_card.SCHEMA["properties"]["accepted"]["items"]["properties"])
+
+
+def outside_in(a):
+    """The accepted result and what stands in the way of sending it."""
+    one = {k: v for k, v in a.items() if k not in ("key", "shown") and v is not None}
+    title = "The accepted result"
+    return one, work_card.result_problems(one, title) + work_card.secrets([(title, one)])
+
+
+@tool("check_outside_example",
+      "Work done outside the installation, whose result somebody accepted, is to be kept as an example of a workflow that is "
+      "live or in test run: checks it and sends nothing. Say what is known and nothing more: the day it was for (`at`) or what "
+      "came in (`event`), what the systems answered then (`reads`), what people answered, and of the result what matters. "
+      "Answers with everything that goes as the user has to see it (`show`, give it whole and word for word), what looks like "
+      "private data in it (`privateData`), and `shown`, the stamp add_outside_example asks for. A password or a key is never "
+      "sent (`problems`).",
+      OUTSIDE, ["key", "origin", "answer"])
+def check_outside_example(a):
+    one, wrong = outside_in(a)
+    if wrong:
+        return {"canBeSent": False, "problems": wrong}
+    private = work_card.private_in([("The accepted result", one)])
+    answer = {"canBeSent": True, "show": work_card.result_shown(one, "Example of the workflow “%s”" % a["key"]), "privateData": private,
+              "shown": work_card.result_stamp(a["key"], one),
+              "tellTheUser": ["Nothing has been sent. All of it goes to the installation and is kept there as an example of the workflow, "
+                              "which its AI model reads when changes are checked on it.",
+                              work_card.looked_for(private),
+                              "After the user's yes: add_outside_example with exactly this and `shown`."]}
+    if not one.get("reads"):
+        answer["tellTheUser"].append("Nobody said what the systems answered then. A check on it will say “not checked” wherever the "
+                                     "workflow reads a system, and count it neither right nor wrong.")
+    return answer
+
+
 @tool("add_outside_example",
-      "Keep work done outside the installation, whose result somebody accepted, as an example of a workflow that is live or "
-      "in test run. Say what is known and nothing more: the day it was for (`at`) or what came in (`event`), what the systems "
-      "answered then (`reads`), what people answered, and of the result what matters. The answer says what the example cannot "
-      "check (`cannotCheck`): tell the user. A check never counts it as right where that cannot be known (`not-checked`). Show "
-      "the user everything that goes, private data above all, and send it only on their yes. Needs an access that may propose "
-      "changes.",
-      dict({"key": dict(S, description="the workflow's key")}, **work_card.SCHEMA["properties"]["accepted"]["items"]["properties"]),
-      ["key", "origin", "answer"], read_only=False)
+      "Keep work done outside the installation, whose result somebody accepted, as an example of a workflow. Only on the user's "
+      "explicit yes to what check_outside_example showed; `shown` is the stamp it gave, and anything changed since is refused. "
+      "The answer says what the example cannot check (`cannotCheck`): tell the user. Where that cannot be known, a check counts "
+      "it neither right nor wrong (`not-checked`). Needs an access that may propose changes.",
+      dict(OUTSIDE, shown=dict(S, description="the stamp check_outside_example gave for exactly this")),
+      ["key", "origin", "answer", "shown"], read_only=False)
 def add_outside_example(a):
-    return call("POST", "/api/examples/outside", {k: v for k, v in a.items() if v is not None})
+    one, wrong = outside_in(a)
+    if wrong:
+        raise Refused("It cannot be sent: " + "; ".join(wrong))
+    if a["shown"] != work_card.result_stamp(a["key"], one):
+        raise Refused("This is not what the user saw: it has changed since. Nothing was sent. Run check_outside_example again, show it "
+                      "and ask once more")
+    return call("POST", "/api/examples/outside", dict(one, key=a["key"]))
 
 
 @tool("mark_reference_example",

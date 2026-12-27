@@ -63,7 +63,7 @@
   {
     "key": "runAgent",
     "name": "Ask an agent",
-    "description": "Asks an agent what to do. The agent decides and proposes; nothing it proposes is carried out by this step.",
+    "description": "Asks an agent what to do. The agent decides and proposes; nothing it proposes is carried out by this step. An action with an argument its operation does not take is sent back to it, and goes to a person when it stays so; the case and the tenant are put in by the platform.",
     "element": "bpmn:ServiceTask",
     "attachment": "delegate",
     "expression": "${runAgent}",
@@ -105,7 +105,7 @@
   {
     "key": "handleCase",
     "name": "Agent handles the case",
-    "description": "An agent handles the case towards a goal, move by move: it reads, acts, waits for news, asks an employee, writes back, until the agent that checks confirms the goal against what the connected systems show. When a limit is reached, the case goes to a person with everything the agent did and why.",
+    "description": "An agent handles the case towards a goal, move by move: it reads, acts, waits for news, asks an employee, writes back, until the agent that checks confirms the goal against what the connected systems show. The values of its actions have to come from what the case was told: what it read, what opened the case, what else the step tells it, news or a person's answer, never from what it wrote itself. An action with a value none of that says is not made, nor one with an argument its operation does not take; the case and the tenant are put in by the platform. When a limit is reached, the case goes to a person with everything the agent did and why.",
     "element": "bpmn:ServiceTask",
     "attachment": "delegate",
     "expression": "${handleCase}",
@@ -130,7 +130,7 @@
         "label": "Who confirms it is reached",
         "kind": "agent",
         "required": true,
-        "description": "The agent that confirms the goal against what the connected systems show; the case closes only then"
+        "description": "The agent that confirms the goal against what the connected systems show; the case closes only then. It also judges the values of an action that are found nowhere in what the case was told, before the action is made: one that does not follow from it stops the action"
       },
       {
         "name": "mayWait",
@@ -151,7 +151,7 @@
         "label": "May ask an employee",
         "kind": "text",
         "required": false,
-        "description": "true: it may ask a question; the question goes to the Inbox and the case waits for the answer"
+        "description": "true: it may ask a question; the question goes to the Inbox and the case waits for the answer. The second time an action has a value nothing says, a person is asked for it; without this the case goes to a person"
       },
       {
         "name": "askRole",

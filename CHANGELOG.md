@@ -5,6 +5,11 @@ does adds a line under Unreleased in the same commit (see AGENTS.md).
 
 ## Unreleased
 
+- The card of work done once is shown with everything that goes with it: the reads of each source, how long the work takes a person and whose it is, and the rule added to its description. A part no card has is refused inside a source and an accepted result too, where it went without being shown.
+- The search for private data goes by the names of fields as well, finds phones written without a country's code, and finds passwords and keys however they are said (“the password is …”, a client secret, a bearer token, a key of the installation, a private key, a password inside an address). A password or a key is never sent. When it finds nothing it says that this does not mean there is nothing, and that the card has to be read.
+- `check_outside_example` shows a result of work done outside before it goes, and `add_outside_example` sends only what was shown (`shown`), as a card does.
+- An exam says apart how many examples of work done outside cannot tell whether it is right. **Needs:** an installation whose exams give them in `unchecked`.
+- The schema carried is synced: where the values of an agent's action have to come from (`handleCase`), and that an operation names every argument it takes.
 - The final file of a finished case can be given back and compared with the file the case made (`compare_final_file`); the user says of each difference whether it is a rule or was so this once (`decide_final_file`). **Needs:** an installation with `POST /api/cases/{id}/final-files`.
 - Work done once in a conversation and accepted becomes a permanent workflow: `check_work_card` puts it on a card, says which sources no connection covers and what looks like private data, and sends nothing; `make_workflow_from_card` sends only the card that was shown, after the user's yes. `/agentric-keep-doing` starts it. **Needs:** an installation that takes `card` with `POST /api/workflow-launches`.
 - `add_outside_example` keeps work done outside the installation as an example of a workflow and says what it cannot check. **Needs:** an installation with `POST /api/examples/outside`.

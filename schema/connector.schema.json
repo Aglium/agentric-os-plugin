@@ -146,7 +146,7 @@
         "label": {"type": "string", "description": "What people pick it by, such as “Read an order”"},
         "description": {"type": "string", "description": "What it does and gives, in a sentence"},
         "entity": {"type": "string", "description": "The one word values it gives are named by: connector.<connector>.<entity>.<detail>. Renaming it breaks every text and workflow that names it. Unsaid: the name without a closing .get, as one word."},
-        "arguments": {"$ref": "#/$defs/words", "description": "What it is given, each with a few words on what it is. caseId as an argument means it works within one case: the core puts the case in itself. tenantId is put in the same way."},
+        "arguments": {"$ref": "#/$defs/words", "description": "What it is given, each with a few words on what it is. Name every one it takes: an agent's action with an argument not named here is refused, and the agent is told the ones that are; an operation that names none refuses nothing. caseId as an argument means it works within one case: the core puts the case in itself. tenantId is put in the same way."},
         "argumentLabels": {"$ref": "#/$defs/words", "description": "What each argument is called where a person fills it in"},
         "result": {
           "type": ["object", "array", "string"],
