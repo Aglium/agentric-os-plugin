@@ -212,7 +212,7 @@ correction, to a draft you apply.
 
 It builds configurations without the platform's code: connections (their description and their routes on Apache
 Camel, including pages and webhooks a connection serves at `/connections/<name>/` of the installation's address, files
-it gives a case, what a paid call cost, the ways an action may be refused that a workflow should tell apart, each
+it gives a case and files of the case an action takes, such as attachments of a letter, what a paid call cost, the ways an action may be refused that a workflow should tell apart, each
 with a reason and when it happens, and a stand-in of its system that the situations every connection is checked in
 are run against: the plugin says which will run and which stay unchecked, sends the stand-in with a proposed
 connection, and passes on how the installation's own check of it came out, what failed first, in words; for a connection

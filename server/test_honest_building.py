@@ -296,6 +296,47 @@ class ScenariosAndStandIn(unittest.TestCase):
         said["operations"][0]["takesFiles"] = {"id": {}}
         self.assertIn("only looks something up, and only an action", problems(said))
 
+    TAKES = {"connector": "archive", "label": "The archive", "configuration": ["archive.base-url"], "optionalConfiguration": ["archive.files-mb"],
+             "operations": [{"name": "papers.add", "label": "Put papers with an order", "kind": "command", "redo": "creates", "takes": "3m",
+                             "arguments": {"order": "The order's number", "files": "Files of the case that go there"},
+                             "takesFiles": {"files": {"mostMb": 10, "setting": "archive.files-mb"}}}]}
+
+    def example(self):
+        """The route of the schema that reads each file by its path; the runner's own test runs the same one."""
+        said = SCHEMA.file("connector-contract.json")["takesFiles"]["example"]
+        return [json.loads(json.dumps(r)) for r in yaml_out.read(said)]
+
+    def test_the_schemas_route_that_reads_files_passes_and_its_setting_counts_as_used(self):
+        report = build_connection.check(SCHEMA, self.TAKES, self.example())
+        self.assertEqual([], report.problems)
+        self.assertNotIn("archive.files-mb", json.dumps(report.warnings))
+        unused = copy.deepcopy(self.TAKES)
+        unused["optionalConfiguration"].append("archive.region")
+        self.assertIn("archive.region", json.dumps(build_connection.check(SCHEMA, unused, self.example()).warnings))
+
+    def test_files_without_time_for_them_or_never_read_are_warned_of(self):
+        said = copy.deepcopy(self.TAKES)
+        del said["operations"][0]["takes"]
+        self.assertIn("takes: 3m", json.dumps(build_connection.check(SCHEMA, said, self.example()).warnings))
+        routes = json.loads(json.dumps(self.example()).replace(".files", ".papers").replace("/files", "/papers"))
+        self.assertIn("no route reads “files”", json.dumps(build_connection.check(SCHEMA, self.TAKES, routes).warnings, ensure_ascii=False))
+        self.assertNotIn("no route reads", json.dumps(build_connection.check(SCHEMA, self.TAKES, self.example()).warnings))
+
+    def test_a_description_written_the_wrong_way_is_answered_in_words(self):
+        for key, value in (("optionalConfiguration", "archive.files-mb"), ("configuration", "archive.base-url"), ("configuration", 5)):
+            self.assertIn("has to be a list", json.dumps(build_connection.check(SCHEMA, dict(copy.deepcopy(self.TAKES), **{key: value}), None).problems), key)
+        said = copy.deepcopy(self.TAKES)
+        said["operations"][0]["arguments"] = 5
+        self.assertTrue(build_connection.check(SCHEMA, said, None).problems)
+
+    def test_files_are_not_said_in_the_stand_ins_request(self):
+        def stand_in(**request):
+            return {"operations": {"papers.add": {"arguments": {"order": "A-1", "files": [{"name": "Report.pdf"}]},
+                                                  "request": dict({"method": "PUT", "path": "/orders/${arg.order}/files"}, **request), "answer": {"status": 200, "body": {}}}}}
+        self.assertIn("looked for in what was sent", json.dumps(build_connection.check(SCHEMA, self.TAKES, self.example(), stand_in(query={"f": "${arg.files}"})).warnings))
+        self.assertNotIn("looked for in what was sent", json.dumps(build_connection.check(SCHEMA, self.TAKES, self.example(), stand_in()).warnings))
+        self.assertIn("never the files", json.dumps(build_connection.contract_set(SCHEMA, self.TAKES)))
+
     def test_the_contract_set_says_what_runs_for_events_and_one_time_actions(self):
         description = copy.deepcopy(CONNECTION)
         description["eventSources"] = [{"name": "parcels", "events": ["parcel.ready"]}]

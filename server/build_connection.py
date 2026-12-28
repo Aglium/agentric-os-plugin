@@ -132,7 +132,13 @@ def _check_stand_in(schema, description, stand_in, report):
         if answer.get("twice") is not None and declared[name].get("kind") == "read":
             report.warn(at + ".twice", "“%s” only reads, so a repeat is never judged: twice says nothing for it" % name)
         offered = set(declared[name]["arguments"]) if isinstance(declared[name].get("arguments"), dict) else set()
+        files = declared[name].get("takesFiles") if isinstance(declared[name].get("takesFiles"), dict) else {}
         for where, text in _texts(answer.get("request"), at + ".request"):
+            for arg in re.findall(r"\$\{arg\.([^}.\[]+)", text):
+                if arg in files:
+                    report.warn(where, "says “${arg.%s}”, which are files: here that is a list of their names, never what is in them, so a "
+                                       "request that carries the files is not taken for it. Leave it out of request: what is in each file "
+                                       "is looked for in what was sent" % arg)
             for arg in re.findall(r"\$\{arg\.([^}.]+)", text) if offered else []:
                 if arg not in offered:
                     report.problem(where, "says “${arg.%s}”, which is not an argument of “%s”: %s" % (arg, name, ", ".join(sorted(map(str, offered)))))
@@ -281,7 +287,8 @@ def contract_set(schema, description, stand_in=None):
                 will.append(situations["sent"]["said"])
             else:
                 left.append({"said": situations["sent"]["said"], "toDo": "say in the stand-in what the system answers “%s”, and in "
-                                                                       "its request where each argument goes (${arg.<name>})" % name})
+                                                                       "its request where each argument goes (${arg.<name>}; never the files "
+                                                                       "it takes: they are looked for in what was sent)" % name})
         if declared.get("kind") != "read" and declared.get("repeatable") is not False:
             if given.get("answer") is not None:
                 will.append(situations["repeated"]["said"])
@@ -330,6 +337,11 @@ def _named(items):
     return [item for item in items if isinstance(item, dict) and isinstance(item.get("name"), str)]
 
 
+def _listed(description, key):
+    """The settings a description lists under key; none when it is not written as a list, which is said elsewhere."""
+    return description[key] if isinstance(description.get(key), list) else []
+
+
 def _hold_together(schema, description, report):
     operations = _named(description.get("operations") or [])
     names = [o["name"] for o in operations]
@@ -364,12 +376,16 @@ def _hold_together(schema, description, report):
         taken = o.get("takesFiles")
         if taken and not command:
             report.problem(at, "only looks something up, and only an action that changes something can be given files of the case: take takesFiles away")
+        if command and isinstance(taken, dict) and taken and not o.get("takes"):
+            report.warn(at, "takes files and does not say how long it may take, so it has 15 seconds with fetching them, and larger files "
+                            "do not come in time. Say takes, such as takes: 3m: fetching has a third of it")
+        arguments = o.get("arguments") if isinstance(o.get("arguments"), dict) else {}
         for argument, said in (taken.items() if isinstance(taken, dict) else []):
-            if argument not in (o.get("arguments") or {}):
+            if argument not in arguments:
                 report.problem(at + ".takesFiles", "takes files as “%s”, which is not among its arguments. Add it there with a few words on "
                                                    "what it is" % argument)
             setting = said.get("setting") if isinstance(said, dict) else None
-            if setting and setting not in (description.get("configuration") or []) + (description.get("optionalConfiguration") or []):
+            if setting and setting not in _listed(description, "configuration") + _listed(description, "optionalConfiguration"):
                 report.problem(at + ".takesFiles", "is said to be limited by the setting “%s”, which the description does not list. Add it to "
                                                    "optionalConfiguration" % setting)
         if not command and o.get("repeatable") is not None:
@@ -432,8 +448,9 @@ def _routes_keep_the_contract(schema, description, routes, report):
     contract = schema.file("connector-contract.json")
     runner = schema.file("runner.json")
     camel = schema.file("camel/index.json")
-    settings = set(description.get("configuration") or [])
-    optional = set(description.get("optionalConfiguration") or [])
+    settings = set(_listed(description, "configuration"))
+    optional = set(_listed(description, "optionalConfiguration"))
+    read_by_program = set()
     promised = [o["name"] for o in _named(description.get("operations") or [])]
     promised += [s["operation"] for s in description.get("eventSources") or [] if isinstance(s, dict) and s.get("operation")]
     pushed = [s.get("name") for s in description.get("eventSources") or [] if isinstance(s, dict) and not s.get("operation")]
@@ -614,7 +631,15 @@ def _routes_keep_the_contract(schema, description, routes, report):
                 report.problem(at, "names the setting “%s”, which the description lists neither under configuration nor under optionalConfiguration" % key)
             elif key in optional and not place.group(1) and not place.group(3):
                 report.problem(at, "names “%s”, which the connection can do without, with no default: write {{%s:default}}, or {{?%s}} for an option" % (key, key, key))
-    for key in settings | optional:
+    for o in _named(description.get("operations") or []):
+        for argument, said in (o["takesFiles"].items() if isinstance(o.get("takesFiles"), dict) else []):
+            if isinstance(said, dict) and said.get("setting"):
+                # read by the connections' program, which holds the limit, and by no route
+                read_by_program.add(said["setting"])
+            if not any(re.search(r"\b%s\b" % re.escape(argument), text) for at, text in _texts(routes, "") if not at.endswith((".id", ".uri", ".description"))):
+                report.warn("routes", "“%s” takes files as “%s”, and no route reads “%s”: they would be fetched and go nowhere. The argument "
+                                      "is a list, each file with its name and its path on the program's disk" % (o["name"], argument, argument))
+    for key in (settings | optional) - read_by_program:
         if not any(re.search(r"\{\{\??%s(:[^}]*)?\}\}" % re.escape(key), text) for _, text in _texts(routes, "")):
             report.warn("description", "The setting “%s” is listed, but no route uses it" % key)
 

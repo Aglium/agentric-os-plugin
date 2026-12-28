@@ -253,7 +253,7 @@
                   },
                   "arguments": {
                     "type": "object",
-                    "description": "Values it has to be given; those not named may be anything. A value is compared as a person would: text without regard to upper and lower case, \"42\" the same as 42, null as not set; a set of named values fits when the values it names fit, a list only when it is the same list."
+                    "description": "Values it has to be given; those not named may be anything. A value is compared as a person would: text without regard to upper and lower case, \"42\" the same as 42, null as not set; a set of named values fits when the values it names fit, a list only when it is the same list. Files that go with an action are said by their names, a list of them, such as {\"files\": [\"Report.docx\"]}."
                   }
                 }
               },

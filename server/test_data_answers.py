@@ -243,6 +243,33 @@ class AskedAgain(unittest.TestCase):
         self.assertNotIn("corrected", said["asked before"])
         self.assertEqual(server.approval_said({"commandId": "y"}), {"commandId": "y"})
 
+    def test_the_files_that_go_are_said_in_words_and_what_is_wrong_with_them_first(self):
+        report = {"id": "0b7c", "name": "Report.pdf", "contentType": "application/pdf", "size": 1572864, "there": True}
+        said = server.approval_said({"commandId": "y", "files": {"list": [report], "speaksOfMore": False}})
+        self.assertEqual("Report.pdf (1.5 MB)", said["files that go"])
+        self.assertNotIn("look first", said)
+        self.assertEqual(said["files"]["list"], [report])
+        gone = server.approval_said({"commandId": "y", "files": {"list": [report, dict(report, name="Plan.pdf", there=False)], "speaksOfMore": True}})
+        self.assertEqual("look first", list(gone)[0])
+        self.assertIn("Plan.pdf is no longer in the case, so the action will be refused, not done without it", gone["look first"])
+        self.assertIn("speaks of a file that does not go with it", gone["look first"])
+        none = server.approval_said({"commandId": "y", "files": {"list": [], "speaksOfMore": False}})
+        self.assertEqual("none", none["files that go"])
+        text = "".join(t["description"] for t in server.TOOLS if t["name"] in ("list_approvals", "decide_approval"))
+        for word in ("files that go", "look first", "files cannot be changed"):
+            self.assertIn(word, text)
+
+    def test_files_changed_since_are_said_by_name_and_size(self):
+        def change(a, b):
+            return server.approval_said({"before": {"changes": [{"name": "files", "from": a, "to": b}]}})["asked before"]
+        one = [{"caseFile": True, "id": "0b7c", "name": "Report.pdf", "contentType": "application/pdf", "size": 2048}]
+        other = [{"caseFile": True, "id": "9f1d", "name": "Plan.pdf", "contentType": "application/pdf", "size": 900}]
+        self.assertIn("“files” Report.pdf (2 KB) → Plan.pdf (900 bytes)", change(one, other))
+        self.assertNotIn("0b7c", change(one, other))
+        self.assertIn("another file of the same name", change(one, [dict(one[0], id="77aa")]))
+        self.assertIn("“files” none → Plan.pdf", change([], other))
+        self.assertIn("“amounts” [1, 2] → []", server.approval_said({"before": {"changes": [{"name": "amounts", "from": [1, 2], "to": []}]}})["asked before"])
+
     def test_list_approvals_passes_each_on(self):
         with mock.patch.object(server, "call", return_value=[{"commandId": "y", "before": {"wentWords": "It was done already."}}]):
             said = server.list_approvals({})

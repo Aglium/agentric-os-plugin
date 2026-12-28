@@ -27,7 +27,7 @@
         "label": "Arguments",
         "kind": "group",
         "required": false,
-        "description": "One field per argument of the operation. A name with a dot gives one part of an argument that holds several: fields.stage is the stage among the fields"
+        "description": "One field per argument of the operation. A name with a dot gives one part of an argument that holds several: fields.stage is the stage among the fields. An argument that takes files (takesFiles of the operation) is given files of the case by name or id: one, a list such as [\"Report.pdf\", \"Invoice.pdf\"], or what a step before it answered (${document.files}); an empty value means that no file goes"
       },
       {
         "name": "arguments",

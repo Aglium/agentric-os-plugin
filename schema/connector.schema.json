@@ -168,11 +168,11 @@
             "type": "object",
             "additionalProperties": false,
             "properties": {
-              "mostMb": {"type": "number", "minimum": 0.1, "description": "The most all files of one call may be together, in megabytes (1024 × 1024 bytes); 20 when unsaid. Say what the system takes: a letter comes out about a third larger than its files"},
-              "setting": {"$ref": "#/$defs/settingKey", "description": "The setting an administrator changes that limit with, in megabytes; listed under configuration too, as an optional one"}
+              "mostMb": {"type": "number", "minimum": 0.1, "description": "The most the files of this argument may be together, in megabytes (1024 × 1024 bytes); 20 when unsaid. Say what the system takes: a letter comes out about a third larger than its files"},
+              "setting": {"$ref": "#/$defs/settingKey", "description": "The setting an administrator changes that limit with, in megabytes; listed under optionalConfiguration too, never under configuration: a setting there is required, and a connection whose required setting is empty runs none of its routes"}
             }
           },
-          "description": "Only for a command: which of its arguments takes files of the case, by the argument's name, listed under arguments too. Whoever acts names files of the same case, by id or, when only one file has it, by name; the core refuses a file of another case, a missing one, a name several have, an address or content, and more than the limit. It works them out before the approval and hands the route the very files that were approved, already fetched (connector-contract.json, takesFiles). All of them go or the command does not."
+          "description": "Only for a command: which of its arguments takes files of the case, by the argument's name, listed under arguments too. Whoever acts names files of the same case, by id or, when only one file has it, by name; the core refuses a file of another case, a missing one, a name several have, an address or content, and more than the limit. It works them out before the approval and hands the route the very files that were approved, already fetched (connector-contract.json, takesFiles). All of them go or the command does not. The limit is each argument's own. Say takes as well, such as 3m: fetching the files is part of the call and has a third of its time, and without it a call has 15 seconds."
         },
         "changesOutside": {
           "type": "boolean",

@@ -981,7 +981,10 @@ def take_over_case(a):
       "(`asked before`): whether the same step's action went out already, done or not known whether done, so that "
       "approving this one may do it twice (tell the user that whole, before anything else, and to look in the other "
       "system first); which values were corrected since, by whom and why; and who had approved the one that never "
-      "went out.")
+      "went out. An action that takes files of the case (a letter's attachments) says which go with it (`files that go`, by "
+      "name and size; `files.list` has each with its id): exactly those go, or the action is refused, so name them to the "
+      "user before asking for a yes. `look first` says what is wrong with them, a file no longer in the case or a text that "
+      "speaks of an attachment that does not go: tell the user that before anything else.")
 def list_approvals(a):
     answer = call("GET", "/api/approvals")
     if not isinstance(answer, list):
@@ -989,10 +992,51 @@ def list_approvals(a):
     return [approval_said(x) for x in answer]
 
 
+def _size_said(size):
+    if not isinstance(size, (int, float)):
+        return None
+    for unit, bytes_ in (("MB", 1024 * 1024), ("KB", 1024)):
+        if size >= bytes_:
+            return "%s %s" % (("%.1f" % (size / bytes_)).replace(".0", ""), unit)
+    return "%d bytes" % size
+
+
+def _files_said(files):
+    """Files of a case as a person names them: by name and size."""
+    return ", ".join(f["name"] + (" (%s)" % _size_said(f["size"]) if _size_said(f.get("size")) else "") for f in files) or "none"
+
+
+def _from_to(was, now):
+    """What a value was and is: files of the case by name and size, anything else as it is."""
+    def files(value):
+        return isinstance(value, list) and all(isinstance(f, dict) and f.get("caseFile") is True and f.get("name") for f in value)
+    if not ((was or now) and files(was or []) and files(now or [])):
+        return "%s → %s" % (json.dumps(was, ensure_ascii=False), json.dumps(now, ensure_ascii=False))
+    said = "%s → %s" % (_files_said(was or []), _files_said(now or []))
+    ids = {f["name"]: f.get("id") for f in was or []}
+    other = [f["name"] for f in now or [] if f["name"] in ids and ids[f["name"]] != f.get("id")]
+    return said + (" (%s: another file of the same name)" % ", ".join(other) if other else "")
+
+
+def _with_files_said(approval):
+    """The files that go with an action in words, and first what is wrong with them."""
+    files = approval.get("files")
+    if not isinstance(files, dict):
+        return approval
+    going = [f for f in files.get("list") or [] if isinstance(f, dict) and f.get("name")]
+    wrong = ["%s is no longer in the case, so the action will be refused, not done without it." % f["name"] for f in going if f.get("there") is False]
+    if files.get("speaksOfMore"):
+        wrong.append("Its text speaks of a file that does not go with it.")
+    return dict({"look first": " ".join(wrong)} if wrong else {}, **dict({"files that go": _files_said(going)}, **approval))
+
+
 def approval_said(approval):
     """One action waiting for a decision, with what came before it (before) said first: what may be done twice, then
     what changed since it was last asked and who had approved it."""
-    before = approval.get("before") if isinstance(approval, dict) else None
+    if not isinstance(approval, dict):
+        return approval
+    approval = _with_files_said(approval)
+    before = approval.get("before")
     if not isinstance(before, dict):
         return approval
     said = []
@@ -1004,8 +1048,7 @@ def approval_said(approval):
     if changes:
         parts = []
         for c in changes:
-            one = "“%s” %s → %s" % (c.get("name"), json.dumps(c.get("from"), ensure_ascii=False),
-                                   json.dumps(c.get("to"), ensure_ascii=False))
+            one = "“%s” %s" % (c.get("name"), _from_to(c.get("from"), c.get("to")))
             if c.get("byName") or c.get("by"):
                 one += ", corrected by %s" % (c.get("byName") or c.get("by")) + (" (%s)" % c["reason"] if c.get("reason") else "")
             else:
@@ -1088,7 +1131,8 @@ def retry_case(a):
 
 @tool("decide_approval",
       "Approve or decline an action waiting for a decision. Approving lets it act in the connected system for real. "
-      "To approve with some of its values changed, give them in `arguments` (only values the action has; the "
+      "To approve with some of its values changed, give them in `arguments` (only values the action has; the files cannot be changed "
+      "here: decline it, or have the case say other ones; the "
       "approval rules judge it again) and say why in `reason`, one line: it is kept with the case and with each value "
       "changed. Only on the user's explicit word. When list_approvals says it was asked before and the same step's "
       "action went out already, tell the user that first: approving may do it twice. Approving one that was open while "

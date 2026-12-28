@@ -83,7 +83,8 @@ is made of the same few general parts, and you change them through the `agentric
    it with their reason: an action waiting for approval goes with the right value and still waits for whoever
    decides (an approval asked again says first, under `asked before`, whether the same step's action went out
    already, done or not known whether done: tell the user that whole before anything else, and that they look in the
-   other system first, since approving may do it twice; then what was corrected, by whom, and who had approved it), a case still running goes on with it, a case that has gone further keeps it as the right answer, and
+   other system first, since approving may do it twice; then what was corrected, by whom, and who had approved it; `files that go` are the files of the case that go with
+   it, exactly those: name them to the user, and say what `look first` says before asking for a yes), a case still running goes on with it, a case that has gone further keeps it as the right answer, and
    nothing done in another system is changed (tell the user to correct it there). Say where it went wrong
    (`wrongIn`) only as the chain or the user says. Corrections of the same value in the same place become one
    problem the Improver drafts a fix for; `list_corrections` says how far each went (fixed, a change waits, declined,
@@ -457,13 +458,16 @@ installation is reached (then the installation checks again when a draft is prop
   system before it ships: the system refusing, finding nothing, not answering, answering something that cannot be
   read, refusing the sign-in, a command repeated with the same key, each refusal it names, every argument reaching the
   system whole, and its events arriving whole, once, told apart, and not lost when the platform cannot take them or
-  receiving stops, many at once and across a restart too. A command that sends files of the case (attachments) says which argument takes them: `takesFiles: {files: {mostMb: 20}}`; whoever acts names files of the case by id or name, never an address, and a route finds each fetched, under `path`.
+  receiving stops, many at once and across a restart too. A command that sends files of the case (attachments) says which argument takes them: `takesFiles: {files: {mostMb: 20}}`; whoever acts names files of the case by id or name, never an address, and a route finds each fetched, under `path`. Read it as the
+  route in `connector-contract.json` does (`takesFiles.example`: `path` into the body, `convertBodyTo` `java.io.File`, then the request).
+  Say `takes` beside it, such as `takes: 3m`: fetching the files is part of the call and has a third of its time. A setting that changes
+  the limit (`setting`) goes under `optionalConfiguration`. In the stand-in give the files by name under `arguments` and leave them out of `request`.
   A command whose repeat is not harmless says `repeatable: false`; what cancels one goes inside `redo`
   (`{kind: creates, undo: {operation, arguments}}`), never beside it. What a source of events also receives and does not
   pass on is named under its `leavesOut`, in words for the people who choose the events. Write its stand-in
   (`standIn`, kept as stand-in.yaml beside connector.yaml) from the system's documentation, with made-up values only:
   what the system answers each operation, what it answers the same change twice (`twice`; unsaid, it is taken to do
-  it again), what each request has to carry (`request`, with `${arg.<name>}` where an argument goes), how it gives its
+  it again), what each request has to carry (`request`, with `${arg.<name>}` where an argument goes, files left out), how it gives its
   events (`events`: ordinary ones, those not supported, and `batch`, many at once), where it takes a repeat key (`idempotency`), how it refuses a sign-in, and what it answers for each named
   refusal. `check_connection` checks it and says in `contractSet` which situations will run and which stay unchecked
   until the stand-in says what they need. **A connection that tells of events does not pass without `batch`**: a route
