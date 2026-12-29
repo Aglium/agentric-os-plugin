@@ -13,7 +13,7 @@ WORDS = " Yes, I approve “Paid” and want it live "
 class ApplyWithScenariosTest(unittest.TestCase):
     def setUp(self):
         self.asked, self.applies, self.live = [], None, False
-        self.obliged, self.results = None, []
+        self.obliged, self.results, self.callers = None, [], []
         self.drafts = {"c1": {"id": "c1", "kind": "new-workflow", "target": "thanks", "status": "DRAFT", "after": {"name": "Thanks"}},
                        "s1": {"id": "s1", "kind": "workflow-scenarios", "target": "thanks", "status": "DRAFT",
                               "after": {"scenarios": [PAID, LATE]}}}
@@ -39,7 +39,7 @@ class ApplyWithScenariosTest(unittest.TestCase):
         if path.startswith("/api/changes/") and path.count("/") == 3:
             return dict(self.drafts[path.rsplit("/", 1)[1]])
         if path.endswith("/obligations") and self.obliged:
-            return {"workflows": [self.obliged]}
+            return {"workflows": [self.obliged] + self.callers}
         if path == "/api/scenario-runs/r1/result":
             return next(one for one in self.results if one["name"] == query["name"])
         if path == "/api/case-types/thanks/scenarios" and self.live:
@@ -104,6 +104,22 @@ class ApplyWithScenariosTest(unittest.TestCase):
         self.assertNotIn("alsoLiveNotApproved", shown)
         self.assertEqual(server.apply_change({"id": "c1", "approve": ["Paid", "Late"], "userWords": WORDS})["status"], "APPLIED")
 
+    def test_what_is_open_in_a_workflow_that_runs_it_stays_open_whatever_its_scenarios_are_called(self):
+        self.open_places()
+        # the scenario of the same name, passed there too, is not the one approved; nor does a missing run silence it
+        self.callers = [{"workflow": "orders", "workflowName": "Orders", "counts": {"holding": 1, "open": 1},
+                         "obligations": [{"id": "thanks/paid", "said": "The way “paid”", "state": "not checked"}]}]
+        for run in ({"id": "r1"}, None):
+            self.told["workflows"] = self.told["workflows"][:1] + [{"workflow": "orders", "lastRun": run}]
+            shown = server.get_scenarios({"changeId": "c1", "names": ["Paid", "Late"]})
+            self.assertIn("“Orders”", shown["stillOpen"])
+            self.assertNotIn("“Thanks”", shown["stillOpen"])
+            said = server.apply_change({"id": "c1", "approve": ["Paid", "Late"], "userWords": WORDS})
+            self.assertTrue(said["applied"].startswith("not applied, and nothing approved"))
+        self.told["workflows"][0].pop("lastRun")
+        self.assertIn("“Orders”", server.get_scenarios({"changeId": "c1", "names": ["Paid"]})["stillOpen"])
+        self.assertEqual(self.posted(), [])
+
     def test_one_that_failed_or_does_not_say_how_the_case_ends_settles_nothing(self):
         self.open_places()
         self.results[0]["passed"] = False
@@ -143,6 +159,7 @@ class ApplyWithScenariosTest(unittest.TestCase):
             said = self.refusal()
             self.assertIn(words, said)
             self.assertNotIn(never, said)
+            self.assertNotIn("(400)", said)
 
     def test_a_draft_of_something_else_shows_none(self):
         self.drafts["c1"]["kind"] = "rules"

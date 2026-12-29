@@ -1419,9 +1419,10 @@ def apply_approving(a):
                       % ", ".join("“%s”" % n for n in unseen))
     try:
         told = call("GET", "/api/changes/%s/scenarios" % quote(a["id"]))
-    except Refused:
-        told = None
-    workflows, unchecked, open_ones = left_open(a["id"], told, names)
+        target = (call("GET", "/api/changes/%s" % quote(a["id"])) or {}).get("target")
+    except Refused as refused:
+        raise Refused("Nothing was applied and nothing approved: the draft could not be read first. %s" % refused, refused.status, refused.answer)
+    workflows, unchecked, open_ones = left_open(a["id"], target, told, names)
     if open_ones and not a.get("uncheckedAgreed"):
         return {"applied": "not applied, and nothing approved: with these scenarios approved this would still be open. %s Tell the user, and send "
                            "it again with uncheckedAgreed: true only if they still want it live once they saw it. The installation may hold "
@@ -1439,7 +1440,7 @@ def apply_approving(a):
         if refused.status == 400:
             SHOWN_ON_DRAFT.pop(a["id"], None)
             raise Refused("Nothing was applied and nothing approved. %s. Read the scenarios again with get_scenarios (changeId and names), show "
-                          "them to the user as they are now, and ask again." % str(refused).rstrip(". "), refused.status, refused.answer)
+                          "them to the user as they are now, and ask again." % str(refused).replace("Refused (400): ", "").rstrip(". "), refused.status, refused.answer)
         if refused.status is None or refused.status >= 500:
             raise Refused("%s It is not known whether the draft went live and its scenarios were approved: look with get_change before anything "
                           "else, and do not send it again until you did." % refused, refused.status, refused.answer)
@@ -2585,10 +2586,11 @@ def draft_obligations(change_id):
     return workflows, unchecked_said(workflows), sum(holding_count(w) for w in workflows)
 
 
-def left_open(change_id, told, names):
+def left_open(change_id, workflow, told, names):
     """What would still be open on a draft with the named scenarios approved, as draft_obligations gives it: the situations they
-    went through on the draft count as checked. Until they were run on it, that cannot be told: (the workflows, None, None),
-    and the installation holds such a draft back."""
+    went through on the draft count as checked. They are approved for `workflow`, the draft's own: what is open in another it
+    changes, such as one that runs it, stays open whatever its scenarios are called. Until the draft's own were run on it, what they
+    leave open cannot be told and is left out: the installation holds such a draft back."""
     workflows, unchecked, open_ones = draft_obligations(change_id)
     if not open_ones:
         return workflows, unchecked, open_ones
@@ -2598,12 +2600,14 @@ def left_open(change_id, told, names):
             for w in (told or {}).get("workflows") or [] if isinstance(w, dict)}
     left = []
     for w in workflows:
+        if w.get("workflow") != workflow or not holding_count(w):
+            left.append(w)
+            continue
         run = runs.get((w.get("workflow"), w.get("tenantId")))
-        if holding_count(w) and not run:
-            return workflows, None, None
+        if not run:
+            continue
         try:
-            results = [call("GET", "/api/scenario-runs/%s/result" % quote(run), query={"name": n}) for n in names if n in checks] \
-                if holding_count(w) else []
+            results = [call("GET", "/api/scenario-runs/%s/result" % quote(run), query={"name": n}) for n in names if n in checks]
         except Refused as refused:
             return None, "What would still be open with these scenarios approved could not be read: %s" % refused, None
         through = {i for one in results if isinstance(one, dict) and one.get("passed")
@@ -3248,7 +3252,7 @@ def scenarios_of_draft(change_id, told, names):
         answer["goesLive"] = "The draft switches the workflow from Test run to Live: what it does is then sent for real. Tell the user before they answer"
     asked = [n for n in names if n in waiting]
     if asked:
-        workflows, unchecked, open_ones = left_open(change_id, told, asked)
+        workflows, unchecked, open_ones = left_open(change_id, workflow, told, asked)
         if open_ones:
             answer["stillOpen"] = "With these approved, still open; tell the user before they answer. " + unchecked
         elif unchecked:
