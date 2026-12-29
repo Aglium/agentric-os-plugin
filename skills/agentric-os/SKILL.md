@@ -23,7 +23,7 @@ is made of the same few general parts, and you change them through the `agentric
 | Files of a case | Reports, scans and books of figures given to a case, read page by page; found in and quoted by page as its agents do, with what reading and finding cost | `list_case_files`, `search_case_files`, `read_case_file_page`, `give_case_file`, `read_case_file_again`, `remove_case_file` |
 | New workflows | Made from a description, or from a card of work done once and accepted | `draft_workflow_from_description`, `check_work_card`, `make_workflow_from_card`, `get_workflow_launch`, `try_workflow_draft`, `set_workflow_draft_senders` |
 | Examples and exams | Cases with a known right answer, and changes tried on them before they are applied | `list_examples`, `case_examples`, `add_example`, `check_outside_example`, `add_outside_example`, `mark_reference_example`, `remove_example`, `run_exam`, `get_exam`, `stop_exam` |
-| Scenarios | What a workflow has to do, as situations it is tried on (what starts the case, what the systems, agents and people answer, what the case must and must never come to); a draft of it is applied only once they pass on exactly that version | `get_obligations`, `get_scenarios`, `check_scenarios`, `write_scenarios`, `propose_scenarios`, `run_scenarios`, `get_scenario_run`, `get_scenario_result`, `stop_scenario_run`, `approve_scenarios` (a person's, only on their word) |
+| Scenarios | What a workflow has to do, as situations it is tried on (what starts the case, what the systems, agents and people answer, what the case must and must never come to); a draft of it is applied only once they pass on exactly that version | `get_obligations`, `get_scenarios`, `check_scenarios`, `write_scenarios`, `propose_scenarios`, `run_scenarios`, `get_scenario_run`, `get_scenario_result`, `stop_scenario_run`, `approve_scenarios` (a person's, only on their word; for a draft, `apply_change` with `approve`) |
 | Data and the five rules | What the owner says is right when each value a workflow works from is missing (required, may be replaced and by what, does not matter), whether each line holds in the runs, and the five rules every case keeps | `get_data`, `check_data`, `write_data`, `propose_data` (a person confirms lines on the screen; no tool does) |
 | Problems | What is wrong with the installation or works badly in it, what it costs, and what was drafted about it | `list_problems`, `get_problem` |
 | Unusual situations and Test run | Situations agents keep meeting, and how a workflow in Test run compares with people | `list_repeating_situations`, `close_situation`, `test_run`, `compare_case` |
@@ -338,6 +338,7 @@ that matter, before it goes live. So every new workflow and every change of one 
    - Never on your own initiative, never from an earlier yes or a general one (“go on”, “do it all”, approving the
      criteria before they were written as scenarios, agreeing to apply a draft), and never for a scenario the user has
      not seen. A scenario reworded since is shown and asked about again.
+   - Scenarios of a workflow that is not live yet are approved in the same step as it goes live (step 7).
    - If this access may not approve, the answer gives a link: pass it on as it is, so that the user, or whoever holds the
      role “Approves scenarios”, reads the scenarios and approves them in the Control Center in one click. An administrator
      may instead give the access the right to approve on a person's word; say so, and do not press for it.
@@ -353,8 +354,8 @@ that matter, before it goes live. So every new workflow and every change of one 
 5. **Run the scenarios and fix until they pass.** A run on the workflow's draft also runs a draft of its scenarios
    waiting beside and says how it changes the criteria (`criteria` in `get_scenarios` with `changeId` and in the run:
    what it adds, rewords and removes). Show the user that change. Only scenarios a person approved count: a run is
-   evidence of the new criteria only once their draft is applied and a person approved them, so have that done before
-   you present the run as evidence. Say what a run should cost
+   evidence of the new criteria only once their draft is applied and a person approved them; for a draft of a workflow both
+   happen in the step that makes it live (step 7), so until then say that nobody approved these criteria yet. Say what a run should cost
    (`get_scenarios` with the draft's `changeId`: `estimate`, and the limit a run stops at); agents asked for real cost
    money. When it costs anything, or nobody can tell, run only once the user agreed (`costAgreed: true`; without it
    `run_scenarios` starts nothing and says the cost). Then `run_scenarios` with the `changeId` runs them on exactly what
@@ -389,6 +390,15 @@ that matter, before it goes live. So every new workflow and every change of one 
    anyway, with a reason (`despite`). A workflow with no
    approved scenarios goes live with a warning that nothing checked the change (`tellTheUser` in the answer): tell
    the user, in those words.
+   **A new workflow goes live together with its scenarios.** Nothing can be approved on a workflow the installation does
+   not have yet, so do not apply it first and do not apply the draft of its scenarios on its own. Once the run on the draft
+   passed, show the user what the workflow does and each scenario in full (`get_scenarios` with the draft's `changeId`
+   and `names`), and ask one plain question: whether they approve these scenarios, by name, and want the workflow live with
+   them. After a clear yes to both, `apply_change` with `approve` (those names) and `userWords` (their answer, quoted) makes
+   the workflow and its scenarios live and records the approval, all of it or nothing. A yes to only one of the two is not
+   enough: ask again. The same step serves any later draft of a workflow or of its scenarios that brings new or reworded
+   ones. Approving makes the check stricter, not looser: if the draft is refused, nothing went live and nothing is
+   approved; say what holds it, and fix that. If this access may not approve, pass on the link to the draft.
 
 The criteria the user approved are never changed to make a run pass. If a criterion itself turns out wrong, say so,
 and change it only as a separate draft of the scenarios (`propose_scenarios`) the user agrees to, with the reason in

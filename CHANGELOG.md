@@ -5,6 +5,8 @@ does adds a line under Unreleased in the same commit (see AGENTS.md).
 
 ## Unreleased
 
+- A new workflow goes live together with its scenarios, on one clear yes of the person. Before, the draft was not applied until its scenarios were approved, and they could not be approved until the workflow was live. `get_scenarios` with a draft's `changeId` and `names` shows its scenarios in full, and `apply_change` with `approve` and `userWords` makes the draft and its scenarios live and records the approval in one step, all of it or nothing. The scenarios have to have been shown in full and to have passed on that draft; an access that may not approve gets a link to the draft for the person. **Needs:** an access token with the rights to apply and to approve scenarios; the installation needs no update from 0.4.12 on.
+
 ## 0.4.8 — 2026-12-28
 
 In step with platform 0.4.12.

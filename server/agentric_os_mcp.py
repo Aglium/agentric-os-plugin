@@ -1236,7 +1236,11 @@ def change(answer):
             lead["nextStep"] = (REVERT_NOT_YET if answer.get("reverts") else
                                 "Nothing has changed yet: this is a draft. It becomes live when it is applied by "
                                 "somebody who may apply changes")
-        if answer.get("problems"):
+        if answer.get("kind") == "workflow-scenarios" and answer.get("problems") and \
+                all(str(said).startswith("There is no workflow ") for said in answer["problems"]):
+            lead["canBeApplied"] = ("not on its own: its workflow is not live yet. It goes live in the same step as the draft of the workflow: "
+                                    "apply_change of that draft with `approve`")
+        elif answer.get("problems"):
             lead["canBeApplied"] = "no: fix the problems first (update_change)"
         elif answer.get("liveChanged"):
             lead["canBeApplied"] = "no: what is live changed since; propose it again from what is live now"
@@ -1331,15 +1335,27 @@ def get_change(a):
       "that hold a change back are not checked, or questions about how a workflow is drawn are open, nothing is applied "
       "and they are listed; where the draft lets agents move a result further than a person confirmed, that is said first, and "
       "agreeing to what is not checked does not settle it; offer the user scenarios for the situations and a change of the drawing for the questions, "
-      "and pass `uncheckedAgreed` only once the user, having seen them, still wants it live; whether it is then applied is "
+      "and pass `uncheckedAgreed` only once the user, having seen them, still wants it live. "
+      "To have a new workflow and its scenarios go live together, or to approve scenarios with any draft of a workflow or of scenarios, "
+      "give `approve` and `userWords`: the draft, the draft of its scenarios waiting beside it and the approval take effect in one step, all "
+      "of it or nothing. The same holds as for approve_scenarios: show the user each of them in full first (get_scenarios with "
+      "changeId and `names`), ask plainly whether they approve these and want the draft live, and quote their clear yes to both; an AI never "
+      "approves its own criteria. They have to have passed on this draft (run_scenarios), and the approval makes the check stricter: "
+      "situations none of them checks hold the draft back. Whether it is then applied is "
       "the installation's to say.",
       {"id": S, "askAgain": B,
        "uncheckedAgreed": dict(B, description="the user saw the situations not checked and the questions about how it is "
                                               "drawn still open, as this tool listed them, and still wants the draft applied"),
        "despite": dict(S, description="only on the user's explicit word: why it is applied although its scenarios did "
-                                      "not pass, in their words; kept in history")},
+                                      "not pass, in their words; kept in history"),
+       "approve": {"type": "array", "items": S, "description": "names of the scenarios the user approves with this draft, each shown to them "
+                                                               "in full with get_scenarios (changeId, names)"},
+       "userWords": dict(S, description="with `approve`: the user's own words, quoted as they wrote them, approving exactly these scenarios "
+                                        "and wanting the draft live; never your summary and never words you wrote for them; kept in history")},
       ["id"], read_only=False, destructive=True)
 def apply_change(a):
+    if a.get("approve") is not None:
+        return apply_approving(a)
     if a.get("uncheckedAgreed"):
         workflows, unchecked, open_ones = draft_obligations(a["id"])
     else:
@@ -1369,6 +1385,68 @@ def apply_change(a):
         applied = dict({"notChecked": unchecked}, **applied)
     elif isinstance(applied, dict) and workflows is None and unchecked:
         applied["obligations"] = unchecked
+    return after_applying(applied, workflows)
+
+
+def apply_approving(a):
+    """Makes a draft live together with the draft of its scenarios and passes on the person's approval of them, in one step
+    of the installation: it checks the draft as if they were approved, so nothing is agreed away here."""
+    names = [str(n) for n in a["approve"]] if isinstance(a["approve"], list) else []
+    if not names:
+        raise Refused("Nothing was applied: say by name which scenarios the user approves with the draft (approve), or leave `approve` out to "
+                      "apply it without approving any.")
+    words = a.get("userWords")
+    if not isinstance(words, str) or not words.strip():
+        raise Refused("Nothing was applied and nothing approved: approving needs the user's own words (userWords). Show them each of these "
+                      "scenarios in full (get_scenarios with changeId and names), ask whether they approve them and want the draft live, and "
+                      "pass on their answer as they wrote it.")
+    if a.get("despite") is not None:
+        raise Refused("Nothing was applied: approving scenarios and applying a draft despite what holds it back do not go together here. Only a "
+                      "person does that, in the Control Center under Changes.")
+    if a.get("askAgain"):
+        raise Refused("Nothing was applied: `askAgain` is for a change of an agent, and scenarios are approved with a draft of their workflow. "
+                      "Leave one of them out.")
+    shown = SHOWN_ON_DRAFT.get(a["id"], {})
+    unseen = [n for n in names if not shown.get(n)]
+    if unseen:
+        raise Refused("Nothing was applied and nothing approved: not read in full here as this draft would make them live, or approved already as "
+                      "they are worded: %s. Read them with get_scenarios (changeId and names), show the user those not approved yet, and ask."
+                      % ", ".join("“%s”" % n for n in unseen))
+    try:
+        done = call("POST", "/api/changes/%s/scenarios/apply" % quote(a["id"]),
+                    {"approve": {n: shown[n] for n in names}, "userWords": words.strip()})
+    except Refused as refused:
+        if refused.answer.get("held") or refused.status == 422:
+            raise Refused("Nothing was applied and nothing approved. " + held_said(refused, a["id"]), refused.status, refused.answer)
+        if refused.status == 403 and refused.answer.get("approveAt"):
+            who = who_holds("approve")
+            # the workflow may not be live yet, so its own page may not be there: the draft's page is
+            raise Refused("Nothing was applied and nothing approved: this access may not approve scenarios, so a person approves them and applies "
+                          "the draft in the Control Center, at %s%s. Give the user this link. An administrator of the installation may instead "
+                          "give this access the right to approve scenarios on a person's word. The installation said: %s"
+                          % (control_center_link("/changes/" + quote(a["id"])), "; %s may" % who if who else "", refused), refused.status, refused.answer)
+        raise
+    SHOWN_ON_DRAFT.pop(a["id"], None)
+    done = done if isinstance(done, dict) else {}
+    lead = {"approved": done.get("approved") or names, "appliedTogether": done.get("applied") or [a["id"]]}
+    if done.get("warnings"):
+        lead["tellTheUser"] = done["warnings"]
+    try:
+        applied = change(call("GET", "/api/changes/%s" % quote(a["id"])))
+    except Refused as refused:
+        return dict(lead, status="APPLIED", couldNotBeRead="It is applied, but could not be read again: %s" % refused)
+    try:
+        each = (call("GET", "/api/case-types/%s/scenarios" % quote(applied["target"]), query=BRIEF) or {}).get("each") or []
+        left = [e.get("name") for e in each if isinstance(e, dict) and e.get("approval") != "approved"]
+        if left:
+            lead["notApproved"] = "Live, but not approved, so they hold nothing back: %s" % ", ".join("“%s”" % n for n in left)
+    except Refused:
+        pass
+    return after_applying(dict(lead, **{k: v for k, v in applied.items() if k not in lead}), None)
+
+
+def after_applying(applied, workflows):
+    """A draft just applied, with what is left to a person or shows only in life."""
     if isinstance(applied, dict) and applied.get("status") == "APPLIED" and not applied.get("removes"):
         left = [unsettled_said(workflows)] if workflows and unsettled_said(workflows) else []
         if applied.get("kind") == "workflow":
@@ -1398,6 +1476,10 @@ def apply_change(a):
     return applied
 
 
+# the kinds of draft scenarios are approved with, in one step
+WITH_SCENARIOS = ("workflow", "new-workflow", "workflow-scenarios")
+
+
 def reach_of_draft(change_id):
     """How far a draft lets agents move what its workflows work out: (the workflows, None), or ([], why it could not be read)."""
     try:
@@ -1410,7 +1492,8 @@ def not_applied(workflows, unchecked, moved, unread):
     """Why a draft with something not checked was not applied. What a person confirmed about how far agents may move a result and
     the draft does not keep to comes first: agreeing to what is not checked does not settle it."""
     agree = ("Tell the user, and apply it with uncheckedAgreed: true only if they still want it live once they saw what is not checked "
-             "and the questions open.")
+             "and the questions open. Where its scenarios passed on this draft and settle them, the user may instead approve those scenarios in the "
+             "same step: show each in full, then apply it with `approve` and `userWords`.")
     held = [line for w in moved for line in reach_said.held_lines(w)]
     if held:
         said = ("how far agents may move a result, as a person confirmed it, does not hold on this draft: %s The user agreeing to what is not checked "
@@ -2175,7 +2258,7 @@ def criteria_said(told, live=False):
                  for what in ("added", "reworded", "removed") if changes.get(what)]
         said.append("The draft of the scenarios of “%s” (%s) waiting beside is run with it%s. Only scenarios a person "
                     "approved count: show the user the change of criteria; what it adds or rewords is evidence only once "
-                    "it is applied and a person approves it." % (name, w["scenariosDraft"],
+                    "it is applied and a person approves it (in one step: apply_change with `approve`)." % (name, w["scenariosDraft"],
                                                                   " and changes the criteria: " + "; ".join(parts) if parts else ""))
     return said
 
@@ -3043,8 +3126,52 @@ def still_open_said(covered, data=None):
 
 # the wording (digest) of each scenario as get_scenarios last showed it, by workflow: an approval is of what was shown
 SHOWN_WORDING = {}
+# the same of the scenarios a draft would make live, by the draft's id
+SHOWN_ON_DRAFT = {}
 # how the scenarios of a workflow stand, without how all of them are worded, which may be megabytes
 BRIEF = {"brief": "true"}
+
+
+def scenarios_of_draft(change_id, told, names):
+    """The named scenarios in full as they would be worded once a draft is applied: those of the draft of scenarios waiting
+    beside it, or of the draft itself when it is one; with none, those that are live. `told` was read before the wording,
+    so a wording changed in between does not match its digest and the installation refuses to approve it."""
+    draft = call("GET", "/api/changes/%s" % quote(change_id)) or {}
+    if draft.get("status") not in (None, "DRAFT"):
+        raise Refused("This change is not a draft any more, so nothing waits to be approved with it. Read the scenarios as they are live with "
+                      "`workflow` (%s) and `names`." % draft.get("target"))
+    workflow = draft.get("target")
+    w = next((w for w in told.get("workflows") or [] if isinstance(w, dict) and w.get("workflow") == workflow and not w.get("tenantId")), None)
+    if w is None or draft.get("kind") not in WITH_SCENARIOS:
+        raise Refused("Scenarios are shown with a draft of their workflow or of the scenarios themselves; this one is neither. Those of a "
+                      "workflow that is live are read with `workflow` and `names`.")
+    beside = change_id if draft.get("kind") == "workflow-scenarios" else w.get("scenariosDraft")
+    if beside:
+        source = draft if beside == change_id else call("GET", "/api/changes/%s" % quote(beside)) or {}
+        worded = (source.get("after") or {}).get("scenarios") or []
+    else:
+        worded = (call("GET", "/api/case-types/%s/scenarios" % quote(workflow), query=dict(BRIEF, name=names)) or {}).get("scenarios") or []
+    worded = [s for s in worded if isinstance(s, dict) and s.get("name") in names]
+    waiting = {x.get("name"): x for x in w.get("toApprove") or [] if isinstance(x, dict)}
+    shown = SHOWN_ON_DRAFT.setdefault(change_id, {})
+    each = []
+    for s in worded:
+        one = waiting.get(s["name"])
+        if one and one.get("digest"):
+            shown[s["name"]] = one["digest"]
+        said = {"name": s["name"], "approval": "not approved as worded here (%s)" % one.get("what") if one else "approved as it is worded here"}
+        each.append(said)
+    answer = {"changeId": change_id, "workflow": w.get("workflowName") or workflow, "state": w.get("state"), "said": w.get("said"), "each": each}
+    if w.get("lastRun"):
+        answer["lastRun"] = {k: w["lastRun"].get(k) for k in ("id", "state", "passed", "failed", "scenarios")}
+    missing = [n for n in names if n not in {s["name"] for s in worded}]
+    if missing:
+        answer["notThere"] = "The draft has no scenario called %s." % ", ".join("“%s”" % n for n in missing)
+    if any(n in waiting for n in names):
+        answer["toApprove"] = ("Show the user each of these in full. Once they said plainly that they approve them and that the draft is to go live, "
+                               "apply_change with `approve` does both in one step; only scenarios that passed on this draft carry it through")
+    answer["scenarios"] = worded
+    return answer
 
 
 @tool("get_scenarios",
@@ -3058,15 +3185,19 @@ BRIEF = {"brief": "true"}
       "checked against would take: each workflow it changes, how many are approved, which approved ones it takes away "
       "or rewords, a draft of scenarios waiting beside that is run with it and how it changes the criteria, whether it "
       "switches a workflow to Live, what it costs, and how they went on it. Read it before run_scenarios, and tell the "
-      "user what a run costs.",
+      "user what a run costs. With `changeId` and `names`: those scenarios in full as they would be worded once the draft is applied, "
+      "also of a workflow that is not live yet, to show the user before they approve them with it (apply_change with `approve`).",
       {"workflow": dict(S, description="workflow key"),
        "names": {"type": "array", "items": S, "description": "the scenarios to give in full, by name; a few at a time"},
        "changeId": S})
 def get_scenarios(a):
+    names = [str(n) for n in a.get("names") or []]
     if a.get("changeId"):
         answer = call("GET", "/api/changes/%s/scenarios" % quote(a["changeId"]))
         if not isinstance(answer, dict):
             return answer
+        if names:
+            return scenarios_of_draft(a["changeId"], answer, names)
         lead = {"run": "a run " + cost_said(answer.get("estimate"), answer.get("limit"))}
         if answer.get("said"):
             lead["said"] = answer["said"]
@@ -3081,7 +3212,6 @@ def get_scenarios(a):
         return lead
     if not a.get("workflow"):
         raise Refused("Say which workflow (workflow), or which draft (changeId).")
-    names = [str(n) for n in a.get("names") or []]
     answer = call("GET", "/api/case-types/%s/scenarios" % quote(a["workflow"]), query=dict(BRIEF, **({"name": names} if names else {})))
     if not isinstance(answer, dict):
         return answer
@@ -3317,6 +3447,7 @@ def control_center_link(path):
       "The approval is of the wording get_scenarios last showed; one reworded since is refused. It is recorded as given "
       "through an AI agent, with the user's words. An access approves only if an administrator gave it that right; "
       "without it the answer gives the link where the person approves in the Control Center: pass the link on. "
+      "Scenarios still in a draft, such as those of a new workflow, are approved in the same step as it goes live: apply_change with `approve`. "
       "Taking an approval back (`withdraw`, with a reason) is refused to every access token: only a person can, in the "
       "Control Center.",
       {"workflow": dict(S, description="workflow key"),
@@ -3338,12 +3469,19 @@ def approve_scenarios(a):
             raise Refused("Nothing was approved: approving needs the user's own words (userWords). Show them each of "
                           "these scenarios in full as get_scenarios with their names gives it now, ask whether they approve these, and "
                           "pass on their answer as they wrote it.")
-        each = (call("GET", "/api/case-types/%s/scenarios" % quote(a["workflow"]), query=BRIEF) or {}).get("each") or []
+        try:
+            each = (call("GET", "/api/case-types/%s/scenarios" % quote(a["workflow"]), query=BRIEF) or {}).get("each") or []
+        except Refused as refused:
+            if refused.status != 404:
+                raise
+            raise Refused("Nothing was approved: %s. Scenarios of a workflow that is still a draft are approved in the same step as it goes live: "
+                          "show them with get_scenarios (changeId and names), then apply_change with `approve`." % str(refused).rstrip(". "),
+                          refused.status, refused.answer)
         digests = {e.get("name"): e.get("digest") for e in each if isinstance(e, dict)}
         unknown = [n for n in body["approve"] if n not in digests]
         if unknown:
             raise Refused("Nothing was approved: the workflow “%s” has no scenario called %s. Read its scenarios with "
-                          "get_scenarios." % (a["workflow"], ", ".join("“%s”" % n for n in unknown)))
+                          "get_scenarios; one still in a draft is approved as the draft goes live (apply_change with `approve`)." % (a["workflow"], ", ".join("“%s”" % n for n in unknown)))
         # the wording last shown: the installation then refuses one reworded since
         shown = SHOWN_WORDING.get(a["workflow"], {})
         unseen = [n for n in body["approve"] if not shown.get(n)]

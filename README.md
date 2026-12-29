@@ -181,6 +181,9 @@ approves them on its own. It shows you each one in full and asks; `approve_scena
 your own words quoted, and the installation records it as given through an AI agent. This works only where an
 administrator gave the access the right to approve scenarios; otherwise the agent gives you a link to approve them in the
 Control Center in one click.
+A new workflow goes live together with its scenarios: the agent shows you both, asks once, and with your clear yes
+`apply_change` (`approve`, with your words quoted) makes the workflow and its scenarios live and records your approval in
+one step, all of it or nothing. It does not get around the check: the scenarios have to have passed on that draft.
 Scenarios installed with a solution or a configuration archive arrive approved, on purpose; taking an approval back
 is done by a person in the Control Center, with the right to apply changes despite scenarios and a reason, never with an
 access token. Switching a workflow from Test run to Live is held
