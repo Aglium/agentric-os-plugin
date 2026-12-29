@@ -393,12 +393,14 @@ that matter, before it goes live. So every new workflow and every change of one 
    **A new workflow goes live together with its scenarios.** Nothing can be approved on a workflow the installation does
    not have yet, so do not apply it first and do not apply the draft of its scenarios on its own. Once the run on the draft
    passed, show the user what the workflow does and each scenario in full (`get_scenarios` with the draft's `changeId`
-   and `names`), and ask one plain question: whether they approve these scenarios, by name, and want the workflow live with
+   and `names`), say what that answer says goes with it (`stillOpen`, `notShown`, `alsoLiveNotApproved`, `takenAway`,
+   `goesLive`), and ask one plain question: whether they approve these scenarios, by name, and want the workflow live with
    them. After a clear yes to both, `apply_change` with `approve` (those names) and `userWords` (their answer, quoted) makes
    the workflow and its scenarios live and records the approval, all of it or nothing. A yes to only one of the two is not
    enough: ask again. The same step serves any later draft of a workflow or of its scenarios that brings new or reworded
    ones. Approving makes the check stricter, not looser: if the draft is refused, nothing went live and nothing is
-   approved; say what holds it, and fix that. If this access may not approve, pass on the link to the draft.
+   approved; say what holds it, and fix that. When it answers that something would still be open, pass `uncheckedAgreed: true`
+   only if the user still wants it live having seen that. If this access may not approve, pass on the link to the draft.
 
 The criteria the user approved are never changed to make a run pass. If a criterion itself turns out wrong, say so,
 and change it only as a separate draft of the scenarios (`propose_scenarios`) the user agrees to, with the reason in

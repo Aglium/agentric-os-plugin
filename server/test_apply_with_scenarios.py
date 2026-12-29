@@ -13,6 +13,7 @@ WORDS = " Yes, I approve “Paid” and want it live "
 class ApplyWithScenariosTest(unittest.TestCase):
     def setUp(self):
         self.asked, self.applies, self.live = [], None, False
+        self.obliged, self.results = None, []
         self.drafts = {"c1": {"id": "c1", "kind": "new-workflow", "target": "thanks", "status": "DRAFT", "after": {"name": "Thanks"}},
                        "s1": {"id": "s1", "kind": "workflow-scenarios", "target": "thanks", "status": "DRAFT",
                               "after": {"scenarios": [PAID, LATE]}}}
@@ -37,6 +38,10 @@ class ApplyWithScenariosTest(unittest.TestCase):
             return self.told
         if path.startswith("/api/changes/") and path.count("/") == 3:
             return dict(self.drafts[path.rsplit("/", 1)[1]])
+        if path.endswith("/obligations") and self.obliged:
+            return {"workflows": [self.obliged]}
+        if path == "/api/scenario-runs/r1/result":
+            return next(one for one in self.results if one["name"] == query["name"])
         if path == "/api/case-types/thanks/scenarios" and self.live:
             return {"workflow": "thanks", "scenarios": [PAID, LATE],
                     "each": [{"name": "Paid", "approval": "approved"}, {"name": "Late", "approval": "not approved"}]}
@@ -67,7 +72,77 @@ class ApplyWithScenariosTest(unittest.TestCase):
     def test_a_draft_of_scenarios_shows_its_own(self):
         self.told["workflows"][0].pop("scenariosDraft")
         self.assertEqual(server.get_scenarios({"changeId": "s1", "names": ["Late"]})["scenarios"], [LATE])
-        self.assertEqual(server.SHOWN_ON_DRAFT, {"s1": {"Late": "d-late"}})
+        self.assertEqual(server.SHOWN_ON_DRAFT, {"s1": {"Late": {"digest": "d-late", "checks": True}}})
+
+    def open_places(self, **counts):
+        self.told["workflows"][0]["lastRun"] = {"id": "r1", "state": "done", "passed": True}
+        self.results = [{"name": "Paid", "passed": True, "covers": ["thanks/paid"]}, {"name": "Late", "passed": True, "covers": ["thanks/late"]}]
+        self.obliged = {"workflow": "thanks", "workflowName": "Thanks", "counts": dict({"holding": 2, "open": 2, "checked": 0}, **counts),
+                        "obligations": [{"id": "thanks/paid", "said": "The way “paid”", "state": "not checked"},
+                                        {"id": "thanks/late", "said": "The way “late”", "state": "not checked"}]}
+
+    def test_what_stays_open_is_said_before_the_person_answers_and_again_before_applying(self):
+        self.open_places(noticed=1)
+        shown = server.get_scenarios({"changeId": "c1", "names": ["Paid"]})
+        self.assertIn("1 of the 2 situations", shown["stillOpen"])
+        self.assertIn("not which", shown["notShown"])
+        self.assertIn("“Late”", shown["alsoLiveNotApproved"])
+        asked = {"id": "c1", "approve": ["Paid"], "userWords": WORDS}
+        said = server.apply_change(asked)
+        self.assertTrue(said["applied"].startswith("not applied, and nothing approved"))
+        self.assertEqual([o["id"] for o in said["obligations"][0]["notChecked"]], ["thanks/late"])
+        self.assertEqual(self.posted(), [])
+        said = server.apply_change(dict(asked, uncheckedAgreed=True))
+        self.assertEqual(said["status"], "APPLIED")
+        self.assertIn("1 of the 2 situations", said["notChecked"])
+        self.assertIn("not which", said["appliedIsNotProven"][0])
+
+    def test_scenarios_that_settle_everything_need_no_other_word(self):
+        self.open_places()
+        shown = server.get_scenarios({"changeId": "c1", "names": ["Paid", "Late"]})
+        self.assertNotIn("stillOpen", shown)
+        self.assertNotIn("alsoLiveNotApproved", shown)
+        self.assertEqual(server.apply_change({"id": "c1", "approve": ["Paid", "Late"], "userWords": WORDS})["status"], "APPLIED")
+
+    def test_one_that_failed_or_does_not_say_how_the_case_ends_settles_nothing(self):
+        self.open_places()
+        self.results[0]["passed"] = False
+        self.drafts["s1"]["after"]["scenarios"] = [PAID, dict(LATE, expect={"words": []})]
+        shown = server.get_scenarios({"changeId": "c1", "names": ["Paid", "Late"]})
+        self.assertIn("2 of the 2 situations", shown["stillOpen"])
+
+    def test_taking_scenarios_away_and_going_live_are_said(self):
+        self.told["workflows"][0].update(goesLive=True, criteria={"added": ["Paid"], "reworded": [], "removed": ["Old"]})
+        shown = server.get_scenarios({"changeId": "c1", "names": ["Paid"]})
+        self.assertIn("“Old”", shown["takenAway"])
+        self.assertIn("sent for real", shown["goesLive"])
+
+    def test_why_scenarios_cannot_be_shown_with_a_draft_is_said_as_it_is(self):
+        self.told = {"workflows": [], "unknown": "The agent “writer” is gone"}
+        for draft, words in (({}, "“writer” is gone"), ({"tenantId": "t1"}, "one tenant's own version"), ({}, "nothing its scenarios are tried on")):
+            self.drafts["c1"].update(draft)
+            with self.assertRaises(server.Refused) as refused:
+                server.get_scenarios({"changeId": "c1", "names": ["Paid"]})
+            self.assertIn(words, str(refused.exception))
+            self.told.pop("unknown", None)
+            if draft:
+                self.drafts["c1"].pop("tenantId")
+
+    def test_only_a_draft_that_can_take_an_approval_is_told_of_it(self):
+        self.open_places()
+        self.assertIn("`approve`", server.apply_change({"id": "c1"})["applied"])
+        self.drafts["c1"]["kind"] = "rules"
+        self.assertNotIn("`approve`", server.apply_change({"id": "c1"})["applied"])
+
+    def test_a_broken_draft_a_new_wording_and_no_answer_each_say_what_to_do(self):
+        for refused, words, never in ((server.Refused("Not accepted, what is wrong: There is no agent “writer”", 422, {}), "update_change", "anyway"),
+                                      (server.Refused("Refused (400): worded otherwise since", 400, {}), "show them to the user", "anyway"),
+                                      (server.Refused("The installation did not answer within 60 seconds."), "get_change", "Nothing was applied")):
+            server.get_scenarios({"changeId": "c1", "names": ["Paid"]})
+            self.applies = refused
+            said = self.refusal()
+            self.assertIn(words, said)
+            self.assertNotIn(never, said)
 
     def test_a_draft_of_something_else_shows_none(self):
         self.drafts["c1"]["kind"] = "rules"

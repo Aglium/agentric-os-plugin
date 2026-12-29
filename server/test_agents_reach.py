@@ -357,6 +357,8 @@ class Held(unittest.TestCase):
         both = threading.Barrier(2, timeout=5)
 
         def call(method, path, body=None, query=None, timeout=None):
+            if not path.endswith(("/obligations", "/reach")):
+                raise server.Refused("not there", 404, {})
             both.wait()
             return {"workflows": [self.OPEN] if path.endswith("/obligations") else [workflow(exceeded())]}
         with mock.patch.object(server, "call", side_effect=call), mock.patch.object(server, "who_holds", return_value="Ann"):
